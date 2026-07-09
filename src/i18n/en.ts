@@ -15,6 +15,7 @@ export const en = {
   "cmd.description.mcps": "MCP servers",
   "cmd.description.opencode_start": "Start OpenCode server",
   "cmd.description.opencode_stop": "Stop OpenCode server",
+  "cmd.description.id": "Change Tor identity and restart OpenCode server",
   "cmd.description.ls": "List directory contents",
   "cmd.description.help": "Help",
 
@@ -287,6 +288,33 @@ export const en = {
   "opencode_stop.success": "✅ OpenCode Server stopped successfully",
   "opencode_stop.error":
     "🔴 An error occurred while stopping server.\n\nCheck application logs for details.",
+
+  "id.remote_configured": "⚠️ /id works only with a local OpenCode Server.",
+  "id.starting": "🔄 Changing Tor identity and restarting OpenCode Server...",
+  "id.newnym_failed": "❌ Failed to change Tor identity. Check if Tor is running on port 9051.",
+  "id.newnym_ok": "✅ Tor identity changed.",
+  "id.stopping_server": "🛑 Stopping OpenCode Server... (PID: {pid})",
+  "id.starting_server": "🔄 Starting OpenCode Server...",
+  "id.start_error": "🔴 Failed to start OpenCode Server.",
+  "id.started_not_ready":
+    "⚠️ OpenCode Server restarted, but is not responding\n\nPID: {pid}",
+  "id.success":
+    "✅ OpenCode Server restarted with new identity\n\nPID: {pid}\nVersion: {version}",
+  "id.error":
+    "🔴 An error occurred in /id command.\n\nCheck application logs for details.",
+
+  "rate_limit.remote":
+    "⚠️ OpenCode server is remote — cannot change Tor identity.\n\nPlease try your request again later.",
+  "rate_limit.starting":
+    "🔄 Rate limit detected. Changing Tor identity and restarting server...",
+  "rate_limit.newnym_failed":
+    "❌ Failed to change Tor identity.\n\nMake sure Tor is running and port 9051 is accessible.",
+  "rate_limit.start_error":
+    "🔴 Failed to start OpenCode Server after identity change.",
+  "rate_limit.not_ready":
+    "⚠️ OpenCode Server started, but is not responding\n\nPID: {pid}\n\nTry /status in a few seconds.",
+  "rate_limit.success":
+    "✅ Identity changed, server restarted\n\nPID: {pid}\nVersion: {version}",
 
   "agent.changed_callback": "Agent changed: {name}",
   "agent.changed_message": "✅ Agent changed to: {name}",

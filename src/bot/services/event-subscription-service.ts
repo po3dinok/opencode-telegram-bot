@@ -47,6 +47,7 @@ import { assistantRunState } from "../../app/managers/assistant-run-state-manage
 import { ResponseStreamer, type StreamingMessagePayload } from "../streaming/response-streamer.js";
 import { ToolCallStreamer, type ToolStreamKey } from "../streaming/tool-call-streamer.js";
 import { CompactProgressStreamer } from "../streaming/compact-progress-streamer.js";
+import { TodoPinnedStreamer, type TodoItem } from "../streaming/todo-pinned-streamer.js";
 import { attachManager } from "../../app/managers/attach-manager.js";
 import {
   markAttachedSessionBusy,
@@ -117,6 +118,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
   private readonly toolCallStreamer: ToolCallStreamer;
   private readonly toolMessageBatcher: ToolMessageBatcher;
   private readonly compactProgressStreamer: CompactProgressStreamer;
+  private readonly todoPinnedStreamer: TodoPinnedStreamer;
 
   constructor() {
     this.toolMessageBatcher = new ToolMessageBatcher({
@@ -184,6 +186,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
     this.compactProgressStreamer = new CompactProgressStreamer({
       throttleMs: RESPONSE_STREAM_THROTTLE_MS,
+      autoDeleteDoneAfterMs: 2000,
       sendText: async (sessionId, text) => {
         if (!this.botInstance || !this.chatIdInstance || this.chatIdInstance <= 0) {
           throw new Error("Bot context missing for compact progress send");
@@ -221,6 +224,89 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
           throw error;
         }
+      },
+      deleteText: async (sessionId, messageId) => {
+        if (!this.botInstance || !this.chatIdInstance || this.chatIdInstance <= 0) {
+          return; // Bot context lost — nothing to do
+        }
+        await this.botInstance.api.deleteMessage(this.chatIdInstance, messageId).catch((error) => {
+          const errorMessage =
+            error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+          if (
+            errorMessage.includes("message to delete not found") ||
+            errorMessage.includes("message identifier is not specified") ||
+            errorMessage.includes("message can't be deleted")
+          ) {
+            return;
+          }
+          throw error;
+        });
+      },
+    });
+
+    this.todoPinnedStreamer = new TodoPinnedStreamer({
+      sendText: async (sessionId, text) => {
+        if (!this.botInstance || !this.chatIdInstance || this.chatIdInstance <= 0) {
+          throw new Error("Bot context missing for todo pinned send");
+        }
+        const currentSession = getCurrentSession();
+        if (!currentSession || currentSession.id !== sessionId) {
+          throw new Error(`Todo pinned session mismatch for send: ${sessionId}`);
+        }
+        const sentMessage = await this.botInstance.api.sendMessage(this.chatIdInstance, text, {
+          disable_notification: true,
+          parse_mode: "HTML",
+        });
+        return sentMessage.message_id;
+      },
+      editText: async (sessionId, messageId, text) => {
+        if (!this.botInstance || !this.chatIdInstance || this.chatIdInstance <= 0) {
+          throw new Error("Bot context missing for todo pinned edit");
+        }
+        const currentSession = getCurrentSession();
+        if (!currentSession || currentSession.id !== sessionId) {
+          throw new Error(`Todo pinned session mismatch for edit: ${sessionId}`);
+        }
+        try {
+          await this.botInstance.api.editMessageText(this.chatIdInstance, messageId, text, {
+            parse_mode: "HTML",
+          });
+        } catch (error) {
+          const errorMessage =
+            error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+          if (errorMessage.includes("message is not modified")) {
+            return;
+          }
+          throw error;
+        }
+      },
+      deleteMessage: async (sessionId, messageId) => {
+        if (!this.botInstance || !this.chatIdInstance || this.chatIdInstance <= 0) {
+          throw new Error("Bot context missing for todo pinned delete");
+        }
+        const currentSession = getCurrentSession();
+        if (!currentSession || currentSession.id !== sessionId) {
+          throw new Error(`Todo pinned session mismatch for delete: ${sessionId}`);
+        }
+        await this.botInstance.api.deleteMessage(this.chatIdInstance, messageId).catch((error) => {
+          const errorMessage =
+            error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+          if (
+            errorMessage.includes("message to delete not found") ||
+            errorMessage.includes("message identifier is not specified")
+          ) {
+            return;
+          }
+          throw error;
+        });
+      },
+      pinMessage: async (messageId) => {
+        if (!this.botInstance || !this.chatIdInstance) {
+          return;
+        }
+        await this.botInstance.api.pinChatMessage(this.chatIdInstance, messageId, {
+          disable_notification: true,
+        });
       },
     });
 
@@ -302,6 +388,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     this.toolCallStreamer.clearAll(reason);
     this.toolMessageBatcher.clearAll(reason);
     this.compactProgressStreamer.clearAll(reason);
+    this.todoPinnedStreamer.clearAll(reason);
     this.compactProgressFinalizationTasks.clear();
     this.thinkingStreamingPayloads.clear();
     this.sessionCompletionTasks.clear();
@@ -334,6 +421,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       this.toolCallStreamer.clearAll("summary_aggregator_clear");
       this.clearAllResponseStreams("summary_aggregator_clear");
       this.compactProgressStreamer.clearAll("summary_aggregator_clear");
+      this.todoPinnedStreamer.clearAll("summary_aggregator_clear");
       this.compactProgressFinalizationTasks.clear();
       this.thinkingStreamingPayloads.clear();
     });
@@ -392,6 +480,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
           this.clearThinkingStream(sessionId, messageId, "bot_context_missing");
           this.toolCallStreamer.clearSession(sessionId, "bot_context_missing");
           this.compactProgressStreamer.clearSession(sessionId, "bot_context_missing");
+          this.todoPinnedStreamer.clear(sessionId, "bot_context_missing");
           assistantRunState.clearRun(sessionId, "bot_context_missing");
           foregroundSessionState.markIdle(sessionId);
           return;
@@ -404,6 +493,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
           this.clearThinkingStream(sessionId, messageId, "session_mismatch");
           this.toolCallStreamer.clearSession(sessionId, "session_mismatch");
           this.compactProgressStreamer.clearSession(sessionId, "session_mismatch");
+          this.todoPinnedStreamer.clear(sessionId, "session_mismatch");
           assistantRunState.clearRun(sessionId, "session_mismatch");
           foregroundSessionState.markIdle(sessionId);
           await scheduledTaskRuntime.flushDeferredDeliveries();
@@ -471,6 +561,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
           clearPromptResponseMode(sessionId);
           this.clearThinkingStream(sessionId, messageId, "assistant_finalize_failed");
           this.compactProgressStreamer.clearSession(sessionId, "assistant_finalize_failed");
+          this.todoPinnedStreamer.clear(sessionId, "assistant_finalize_failed");
           assistantRunState.clearRun(sessionId, "assistant_finalize_failed");
           logger.error("Failed to send message to Telegram:", err);
           logger.error("[Bot] CRITICAL: Stopping event processing due to error");
@@ -532,6 +623,19 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
       const currentSession = getCurrentSession();
       if (!currentSession || currentSession.id !== toolInfo.sessionId) {
+        return;
+      }
+
+      // Todowrite → pinned todo list with strikethrough (работает даже в compact mode)
+      if (toolInfo.tool === "todowrite" && toolInfo.metadata?.todos) {
+        try {
+          this.todoPinnedStreamer.update(
+            toolInfo.sessionId,
+            toolInfo.metadata.todos as TodoItem[],
+          );
+        } catch (err) {
+          logger.error("Failed to update pinned todo list:", err);
+        }
         return;
       }
 
@@ -897,6 +1001,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       if (!this.botInstance || !this.chatIdInstance) {
         clearPromptResponseMode(sessionId);
         this.compactProgressStreamer.clearSession(sessionId, "session_error_no_bot_context");
+        this.todoPinnedStreamer.clear(sessionId, "session_error_no_bot_context");
         assistantRunState.clearRun(sessionId, "session_error_no_bot_context");
         foregroundSessionState.markIdle(sessionId);
         return;
@@ -908,6 +1013,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
           this.clearAssistantResponseSession(sessionId, "session_error_not_current");
         this.toolCallStreamer.clearSession(sessionId, "session_error_not_current");
         this.compactProgressStreamer.clearSession(sessionId, "session_error_not_current");
+        this.todoPinnedStreamer.clear(sessionId, "session_error_not_current");
         assistantRunState.clearRun(sessionId, "session_error_not_current");
         foregroundSessionState.markIdle(sessionId);
         await scheduledTaskRuntime.flushDeferredDeliveries();
@@ -916,6 +1022,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
       this.clearAssistantResponseSession(sessionId, "session_error");
       this.compactProgressStreamer.clearSession(sessionId, "session_error");
+      this.todoPinnedStreamer.clear(sessionId, "session_error");
       clearPromptResponseMode(sessionId);
       assistantRunState.clearRun(sessionId, "session_error");
       await Promise.all([

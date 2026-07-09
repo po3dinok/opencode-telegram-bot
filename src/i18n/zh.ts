@@ -17,6 +17,7 @@ export const zh: I18nDictionary = {
   "cmd.description.mcps": "MCP servers",
   "cmd.description.opencode_start": "启动 OpenCode 服务器",
   "cmd.description.opencode_stop": "停止 OpenCode 服务器",
+  "cmd.description.id": "更换 Tor 身份并重启 OpenCode 服务器",
   "cmd.description.ls": "列出目录内容",
   "cmd.description.help": "帮助",
 
@@ -581,4 +582,31 @@ export const zh: I18nDictionary = {
   "ls.file.header": "文件详情",
   "ls.file.download": "📥 下载",
   "ls.file.back": "⬅️ 返回",
+
+  "id.remote_configured": "⚠️ /id 仅适用于本地 OpenCode 服务器。",
+  "id.starting": "🔄 正在更换 Tor 身份并重启 OpenCode 服务器...",
+  "id.newnym_failed": "❌ 更换 Tor 身份失败。请检查 Tor 是否在端口 9051 上运行。",
+  "id.newnym_ok": "✅ Tor 身份已更换。",
+  "id.stopping_server": "🛑 正在停止 OpenCode 服务器...（PID：{pid}）",
+  "id.starting_server": "🔄 正在启动 OpenCode 服务器...",
+  "id.start_error": "🔴 启动 OpenCode 服务器失败。",
+  "id.started_not_ready":
+    "⚠️ OpenCode 服务器已重启，但未响应\n\nPID：{pid}",
+  "id.success":
+    "✅ OpenCode 服务器已使用新身份重启\n\nPID：{pid}\n版本：{version}",
+  "id.error":
+    "🔴 /id 命令发生错误。\n\n请查看应用日志了解详情。",
+
+  "rate_limit.remote":
+    "⚠️ OpenCode 服务器为远程 — 无法更换 Tor 身份。\n\n请稍后重试。",
+  "rate_limit.starting":
+    "🔄 检测到速率限制。正在更换 Tor 身份并重启服务器...",
+  "rate_limit.newnym_failed":
+    "❌ 更换 Tor 身份失败。\n\n请确保 Tor 正在运行且端口 9051 可访问。",
+  "rate_limit.start_error":
+    "🔴 更换身份后启动 OpenCode 服务器失败。",
+  "rate_limit.not_ready":
+    "⚠️ OpenCode 服务器已启动，但未响应\n\nPID: {pid}\n\n几秒后尝试 /status。",
+  "rate_limit.success":
+    "✅ 身份已更换，服务器已重启\n\nPID: {pid}\n版本: {version}",
 };

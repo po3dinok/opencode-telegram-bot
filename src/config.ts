@@ -224,6 +224,7 @@ export const config = {
     bashToolDisplayMaxLength: getOptionalPositiveIntEnvVar("BASH_TOOL_DISPLAY_MAX_LENGTH", 128),
     locale: getOptionalLocaleEnvVar("BOT_LOCALE", "en"),
     trackBackgroundSessions: getOptionalBooleanEnvVar("TRACK_BACKGROUND_SESSIONS", true),
+    telegramChannel: getOptionalBooleanEnvVar("TELEGRAM_CHANNEL", false),
     messageFormatMode: getOptionalMessageFormatModeEnvVar("MESSAGE_FORMAT_MODE", "markdown"),
     // Buffer near-limit text for this window so Telegram-split chunks can be merged.
     // Short messages are processed immediately; 0 disables merging entirely.

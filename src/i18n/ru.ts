@@ -17,6 +17,7 @@ export const ru: I18nDictionary = {
   "cmd.description.mcps": "MCP серверы",
   "cmd.description.opencode_start": "Запустить OpenCode сервер",
   "cmd.description.opencode_stop": "Остановить OpenCode сервер",
+  "cmd.description.id": "Сменить Tor identity и перезапустить OpenCode сервер",
   "cmd.description.ls": "Список содержимого каталога",
   "cmd.description.help": "Справка",
 
@@ -290,6 +291,33 @@ export const ru: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCode Server успешно остановлен",
   "opencode_stop.error":
     "🔴 Произошла ошибка при остановке сервера.\n\nПроверьте логи приложения для подробностей.",
+
+  "id.remote_configured": "⚠️ /id работает только с локальным OpenCode Server.",
+  "id.starting": "🔄 Меняю Tor identity и перезапускаю OpenCode Server...",
+  "id.newnym_failed": "❌ Не удалось сменить Tor identity. Проверьте, запущен ли Tor на порту 9051.",
+  "id.newnym_ok": "✅ Tor identity изменён.",
+  "id.stopping_server": "🛑 Останавливаю OpenCode Server... (PID: {pid})",
+  "id.starting_server": "🔄 Запускаю OpenCode Server...",
+  "id.start_error": "🔴 Не удалось запустить OpenCode Server.",
+  "id.started_not_ready":
+    "⚠️ OpenCode Server перезапущен, но не отвечает\n\nPID: {pid}",
+  "id.success":
+    "✅ OpenCode Server перезапущен с новой identity\n\nPID: {pid}\nВерсия: {version}",
+  "id.error":
+    "🔴 Произошла ошибка в команде /id.\n\nПроверьте логи приложения для подробностей.",
+
+  "rate_limit.remote":
+    "⚠️ OpenCode сервер удалённый — сменить Tor identity невозможно.\n\nПожалуйста, повторите запрос позже.",
+  "rate_limit.starting":
+    "🔄 Обнаружен лимит запросов. Меняю Tor identity и перезапускаю сервер...",
+  "rate_limit.newnym_failed":
+    "❌ Не удалось сменить Tor identity.\n\nУбедитесь, что Tor запущен и порт 9051 доступен.",
+  "rate_limit.start_error":
+    "🔴 Не удалось запустить OpenCode Server после смены identity.",
+  "rate_limit.not_ready":
+    "⚠️ OpenCode Server запущен, но не отвечает\n\nPID: {pid}\n\nПопробуйте /status через несколько секунд.",
+  "rate_limit.success":
+    "✅ Identity сменена, сервер перезапущен\n\nPID: {pid}\nВерсия: {version}",
 
   "agent.changed_callback": "Агент изменен: {name}",
   "agent.changed_message": "✅ Агент изменен на: {name}",

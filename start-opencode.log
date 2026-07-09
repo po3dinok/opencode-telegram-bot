@@ -1,0 +1,9 @@
+[09.07.2026 11:44:44,42] === START === 
+[2] opencode serve started 
+[3] opencode serve is healthy 
+
+> @grinev/opencode-telegram-bot@0.22.1 build
+> tsc
+
+[4] Build OK 
+[4] Starting bot... 

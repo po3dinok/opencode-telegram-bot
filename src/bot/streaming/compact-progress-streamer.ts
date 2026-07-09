@@ -14,8 +14,10 @@ interface CompactProgressState {
 
 export interface CompactProgressStreamerOptions {
   throttleMs: number;
+  autoDeleteDoneAfterMs?: number;
   sendText: (sessionId: string, text: string) => Promise<number>;
   editText: (sessionId: string, messageId: number, text: string) => Promise<void>;
+  deleteText?: (sessionId: string, messageId: number) => Promise<void>;
 }
 
 function getErrorMessage(error: unknown): string {
@@ -38,13 +40,23 @@ function createInitialState(sessionId: string): CompactProgressState {
 export class CompactProgressStreamer {
   private readonly states = new Map<string, CompactProgressState>();
   private readonly throttleMs: number;
+  private readonly autoDeleteDoneAfterMs: number;
   private readonly sendText: CompactProgressStreamerOptions["sendText"];
   private readonly editText: CompactProgressStreamerOptions["editText"];
+  private readonly deleteText: CompactProgressStreamerOptions["deleteText"];
 
-  constructor({ throttleMs, sendText, editText }: CompactProgressStreamerOptions) {
+  constructor({
+    throttleMs,
+    autoDeleteDoneAfterMs,
+    sendText,
+    editText,
+    deleteText,
+  }: CompactProgressStreamerOptions) {
     this.throttleMs = throttleMs;
+    this.autoDeleteDoneAfterMs = autoDeleteDoneAfterMs ?? 0;
     this.sendText = sendText;
     this.editText = editText;
+    this.deleteText = deleteText;
   }
 
   updateActivity(sessionId: string, activity: string): void {
@@ -90,15 +102,44 @@ export class CompactProgressStreamer {
       return;
     }
 
-    state.latestText = t("progress.compact.done", {
-      header: t("progress.compact.finished_header"),
-      tools: state.toolCallIds.size,
-      files: state.filePaths.size,
-    });
+    const isEmpty = state.toolCallIds.size === 0 && state.filePaths.size === 0;
+
+    if (!isEmpty) {
+      state.latestText = t("progress.compact.done", {
+        header: t("progress.compact.finished_header"),
+        tools: state.toolCallIds.size,
+        files: state.filePaths.size,
+      });
+    }
 
     this.clearTimer(state);
     await state.task.catch(() => false);
+
+    if (isEmpty) {
+      // Delete the progress message if it was sent, instead of sending empty "✅"
+      if (state.messageId !== null && this.deleteText) {
+        try {
+          await this.deleteText(sessionId, state.messageId);
+        } catch (_err) {
+          // ignore
+        }
+      }
+      this.cancelState(state);
+      this.states.delete(sessionId);
+      logger.debug(`[CompactProgress] Suppressed empty finalize: session=${sessionId}`);
+      return;
+    }
+
     await this.syncState(state, "finalize");
+
+    if (this.autoDeleteDoneAfterMs > 0 && state.messageId !== null) {
+      const sid = sessionId;
+      const mid = state.messageId;
+      setTimeout(() => {
+        this.deleteText?.(sid, mid).catch(() => {});
+      }, this.autoDeleteDoneAfterMs);
+    }
+
     this.cancelState(state);
     this.states.delete(sessionId);
   }

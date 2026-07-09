@@ -22,6 +22,8 @@ import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { formatErrorDetails } from "../../utils/error-format.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
+import { config } from "../../config.js";
+import { isRateLimitError, handleRateLimitRecovery } from "./rate-limit-recovery.js";
 import { foregroundSessionState } from "../../app/managers/foreground-session-state-manager.js";
 import { assistantRunState } from "../../app/managers/assistant-run-state-manager.js";
 import {
@@ -225,9 +227,10 @@ export async function processUserPrompt(
     // Build parts array with text and files
     const parts: Array<TextPartInput | FilePartInput> = [];
 
-    // Add text part if present
+    // Add text part if present (with optional source prefix)
     if (text.trim().length > 0) {
-      parts.push({ type: "text", text });
+      const telegramPrefix = config.bot.telegramChannel ? "[Source: Telegram]\n\n" : "";
+      parts.push({ type: "text", text: telegramPrefix + text });
     }
 
     // Add file parts
@@ -320,6 +323,13 @@ export async function processUserPrompt(
           logger.error("[Bot] session.promptAsync error details:", details);
           logger.error("[Bot] session.promptAsync raw API error object:", error);
 
+          // Rate limit recovery: change Tor identity + restart server
+          if (isRateLimitError(error)) {
+            logger.info("[Bot] Detected rate limit error, initiating recovery...");
+            void handleRateLimitRecovery(bot, ctx.chat!.id);
+            return;
+          }
+
           // Send user-friendly error via API directly because ctx is no longer available
           void bot.api.sendMessage(ctx.chat!.id, t("bot.prompt_send_error")).catch(() => {});
           return;
@@ -333,9 +343,16 @@ export async function processUserPrompt(
         assistantRunState.clearRun(currentSession.id, "session_prompt_background_error");
         clearPromptResponseMode(currentSession.id);
         const details = formatErrorDetails(error, 6000);
-        logger.error("[Bot] session.promptAsync background task failed", promptErrorLogContext);
         logger.error("[Bot] session.promptAsync background failure details:", details);
         logger.error("[Bot] session.promptAsync raw background error object:", error);
+
+        // Rate limit recovery for transport errors too
+        if (isRateLimitError(error)) {
+          logger.info("[Bot] Detected rate limit error (background), initiating recovery...");
+          void handleRateLimitRecovery(bot, ctx.chat!.id);
+          return;
+        }
+
         void bot.api.sendMessage(ctx.chat!.id, t("bot.prompt_send_error")).catch(() => {});
       },
     });

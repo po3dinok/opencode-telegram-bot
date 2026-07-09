@@ -17,6 +17,7 @@ export const de: I18nDictionary = {
   "cmd.description.mcps": "MCP servers",
   "cmd.description.opencode_start": "OpenCode-Server starten",
   "cmd.description.opencode_stop": "OpenCode-Server stoppen",
+  "cmd.description.id": "Tor-Identität wechseln und OpenCode-Server neu starten",
   "cmd.description.ls": "Verzeichnisinhalt auflisten",
   "cmd.description.help": "Hilfe",
 
@@ -304,6 +305,33 @@ export const de: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCode-Server erfolgreich gestoppt",
   "opencode_stop.error":
     "🔴 Beim Stoppen des Servers ist ein Fehler aufgetreten.\n\nSiehe Anwendungslogs für Details.",
+
+  "id.remote_configured": "⚠️ /id funktioniert nur mit einem lokalen OpenCode-Server.",
+  "id.starting": "🔄 Tor-Identität wird gewechselt und OpenCode-Server neu gestartet...",
+  "id.newnym_failed": "❌ Fehler beim Wechseln der Tor-Identität. Prüfe, ob Tor auf Port 9051 läuft.",
+  "id.newnym_ok": "✅ Tor-Identität gewechselt.",
+  "id.stopping_server": "🛑 Stoppe OpenCode-Server... (PID: {pid})",
+  "id.starting_server": "🔄 Starte OpenCode-Server...",
+  "id.start_error": "🔴 OpenCode-Server konnte nicht gestartet werden.",
+  "id.started_not_ready":
+    "⚠️ OpenCode-Server neu gestartet, aber antwortet nicht\n\nPID: {pid}",
+  "id.success":
+    "✅ OpenCode-Server mit neuer Identität neu gestartet\n\nPID: {pid}\nVersion: {version}",
+  "id.error":
+    "🔴 Im Befehl /id ist ein Fehler aufgetreten.\n\nSiehe Anwendungslogs für Details.",
+
+  "rate_limit.remote":
+    "⚠️ OpenCode Server ist remote — Tor-Identität kann nicht gewechselt werden.\n\nBitte versuche deine Anfrage später erneut.",
+  "rate_limit.starting":
+    "🔄 Ratengrenze erkannt. Wechsle Tor-Identität und starte Server neu...",
+  "rate_limit.newnym_failed":
+    "❌ Fehler beim Wechseln der Tor-Identität.\n\nStelle sicher, dass Tor läuft und Port 9051 erreichbar ist.",
+  "rate_limit.start_error":
+    "🔴 OpenCode Server konnte nach Identitätswechsel nicht gestartet werden.",
+  "rate_limit.not_ready":
+    "⚠️ OpenCode Server gestartet, aber antwortet nicht\n\nPID: {pid}\n\nVersuche /status in ein paar Sekunden.",
+  "rate_limit.success":
+    "✅ Identität gewechselt, Server neu gestartet\n\nPID: {pid}\nVersion: {version}",
 
   "agent.changed_callback": "Agent geändert: {name}",
   "agent.changed_message": "✅ Agent geändert zu: {name}",

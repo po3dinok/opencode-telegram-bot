@@ -120,7 +120,7 @@ export function setShowThinkingContent(enabled: boolean): void {
 }
 
 export function getShowAssistantRunFooter(): boolean {
-  return currentSettings.showAssistantRunFooter ?? true;
+  return currentSettings.showAssistantRunFooter ?? false;
 }
 
 export function setShowAssistantRunFooter(enabled: boolean): void {

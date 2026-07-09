@@ -24,6 +24,7 @@ export const ar: I18nDictionary = {
   "cmd.description.mcps": "خوادم MCP",
   "cmd.description.opencode_start": "تشغيل خادم OpenCode",
   "cmd.description.opencode_stop": "إيقاف خادم OpenCode",
+  "cmd.description.id": "تغيير هوية Tor وإعادة تشغيل خادم OpenCode",
   "cmd.description.ls": "استعراض ملفات المجلد",
   "cmd.description.help": "المساعدة",
   "cmd.description.rename": "تغيير اسم الجلسة الحالية",
@@ -612,4 +613,31 @@ export const ar: I18nDictionary = {
   "ls.file.header": "تفاصيل الملف",
   "ls.file.download": "📥 تنزيل الملف",
   "ls.file.back": "⬅️ رجوع",
+
+  "id.remote_configured": "⚠️ /id يعمل فقط مع خادم OpenCode محلي.",
+  "id.starting": "🔄 جارٍ تغيير هوية Tor وإعادة تشغيل خادم OpenCode...",
+  "id.newnym_failed": "❌ فشل تغيير هوية Tor. تحقق من أن Tor يعمل على المنفذ 9051.",
+  "id.newnym_ok": "✅ تم تغيير هوية Tor.",
+  "id.stopping_server": "🛑 جارٍ إيقاف خادم OpenCode... (PID: {pid})",
+  "id.starting_server": "🔄 جارٍ تشغيل خادم OpenCode...",
+  "id.start_error": "🔴 فشل تشغيل خادم OpenCode.",
+  "id.started_not_ready":
+    "⚠️ تمت إعادة تشغيل خادم OpenCode، لكنه لا يستجيب\n\nPID: {pid}",
+  "id.success":
+    "✅ تمت إعادة تشغيل خادم OpenCode بهوية جديدة\n\nPID: {pid}\nالإصدار: {version}",
+  "id.error":
+    "🔴 حدث خطأ في الأمر /id.\n\nراجع سجلات التطبيق للتفاصيل.",
+
+  "rate_limit.remote":
+    "⚠️ خادم OpenCode بعيد — لا يمكن تغيير هوية Tor.\n\nيرجى إعادة المحاولة لاحقًا.",
+  "rate_limit.starting":
+    "🔄 تم الكشف عن حد السرعة. جارٍ تغيير هوية Tor وإعادة تشغيل الخادم...",
+  "rate_limit.newnym_failed":
+    "❌ فشل تغيير هوية Tor.\n\nتأكد من أن Tor قيد التشغيل وأن المنفذ 9051 متاح.",
+  "rate_limit.start_error":
+    "🔴 فشل تشغيل خادم OpenCode بعد تغيير الهوية.",
+  "rate_limit.not_ready":
+    "⚠️ تم تشغيل خادم OpenCode، لكنه لا يستجيب\n\nPID: {pid}\n\nجرّب /status بعد بضع ثوانٍ.",
+  "rate_limit.success":
+    "✅ تم تغيير الهوية، وإعادة تشغيل الخادم\n\nPID: {pid}\nالإصدار: {version}",
 };
