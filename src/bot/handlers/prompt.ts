@@ -228,9 +228,10 @@ export async function processUserPrompt(
     const parts: Array<TextPartInput | FilePartInput> = [];
 
     // Add text part if present (with optional source prefix)
-    if (text.trim().length > 0) {
-      const telegramPrefix = config.bot.telegramChannel ? "[Source: Telegram]\n\n" : "";
-      parts.push({ type: "text", text: telegramPrefix + text });
+    const telegramPrefix = config.bot.telegramChannel ? "[Source: Telegram]\n\n" : "";
+    const promptText = text.trim().length > 0 ? telegramPrefix + text : "";
+    if (promptText) {
+      parts.push({ type: "text", text: promptText });
     }
 
     // Add file parts
@@ -297,8 +298,8 @@ export async function processUserPrompt(
     });
     setPromptResponseMode(currentSession.id, responseMode);
 
-    if (text.trim().length > 0) {
-      externalUserInputSuppressionManager.register(currentSession.id, text);
+    if (promptText) {
+      externalUserInputSuppressionManager.register(currentSession.id, promptText);
     }
 
     // CRITICAL: Use the async prompt start endpoint here.
