@@ -80,23 +80,11 @@ echo [2/4] Starting OpenCode server (port 4096)...
 start "OpenCode Server" cmd /c "opencode serve --port 4096 --hostname 127.0.0.1"
 echo [2] opencode serve started >> "%LOG%"
 
-:: Wait for server with auth health check
+:: Give server a moment to start (non-blocking)
 echo [3/4] Waiting for OpenCode server...
-set "retries=0"
-:check
-set /a retries+=1
-if !retries! gtr 30 (
-    echo [ERROR] OpenCode server failed to start after 30 retries.
-    echo [3] TIMEOUT opencode serve not ready after 30 retries >> "%LOG%"
-    goto :end
-)
-curl -s -u "%AUTH_CRED%" http://127.0.0.1:4096/global/health >nul 2>&1
-if errorlevel 1 (
-    timeout /t 2 /nobreak >nul
-    goto check
-)
-echo       OpenCode server is ready!
-echo [3] opencode serve is healthy >> "%LOG%"
+timeout /t 5 /nobreak >nul
+echo       Continuing (bot will connect when server is ready)
+echo [3] opencode serve starting (non-blocking) >> "%LOG%"
 
 :: Build the bot from source
 echo [4/4] Building and starting Telegram bot...
