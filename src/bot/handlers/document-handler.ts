@@ -81,6 +81,10 @@ export async function handleDocumentMessage(
     }
 
     if (mimeType.startsWith("image/")) {
+      // Download first (saves local copy), then check capabilities
+      await ctx.reply(t("bot.file_downloading"));
+      const downloadedFile = await downloadFile(ctx.api, doc.file_id);
+
       const storedModel = getStored();
       const capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
 
@@ -95,9 +99,6 @@ export async function handleDocumentMessage(
         }
         return;
       }
-
-      await ctx.reply(t("bot.file_downloading"));
-      const downloadedFile = await downloadFile(ctx.api, doc.file_id);
 
       const dataUri = toDataUri(downloadedFile.buffer, mimeType);
 
@@ -131,6 +132,9 @@ export async function handleDocumentMessage(
     ];
 
     if (DOCUMENT_MIME_TYPES.includes(mimeType)) {
+      // Download first (saves local copy), then check capabilities
+      await ctx.reply(t("bot.file_downloading"));
+      const downloadedFile = await downloadFile(ctx.api, doc.file_id);
       const storedModel = getStored();
       const capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
 
@@ -139,8 +143,6 @@ export async function handleDocumentMessage(
           logger.warn(
             `[Document] Model doesn't support PDF input, delegating document to DOC_EXTRACTOR_URL`,
           );
-          await ctx.reply(t("bot.file_downloading"));
-          const downloadedFile = await downloadFile(ctx.api, doc.file_id);
 
           try {
             const result = await extractDocument(downloadedFile.buffer, mimeType, filename);
@@ -168,9 +170,6 @@ export async function handleDocumentMessage(
         }
         return;
       }
-
-      await ctx.reply(t("bot.file_downloading"));
-      const downloadedFile = await downloadFile(ctx.api, doc.file_id);
 
       const dataUri = toDataUri(downloadedFile.buffer, mimeType);
 

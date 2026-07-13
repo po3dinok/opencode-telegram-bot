@@ -2,11 +2,14 @@
 import nodeFetch from "node-fetch";
 import type { Api } from "grammy";
 import { Agent as HttpsAgent } from "https";
+import fs from "node:fs";
+import path from "node:path";
 import { config } from "../../config.js";
 import { logger } from "../../utils/logger.js";
 
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 const DEFAULT_TELEGRAM_API_ROOT = "https://api.telegram.org";
+const INCOMING_DIR = path.resolve(process.cwd(), "_incoming");
 
 export interface DownloadedFile {
   buffer: Buffer;
@@ -20,6 +23,21 @@ function telegramFileUrlBase(): string {
     : DEFAULT_TELEGRAM_API_ROOT;
 
   return `${apiRoot}/file/bot`;
+}
+
+function saveLocalCopy(buffer: Buffer, telegramFilePath: string): void {
+  try {
+    if (!fs.existsSync(INCOMING_DIR)) {
+      fs.mkdirSync(INCOMING_DIR, { recursive: true });
+    }
+    const originalName = path.basename(telegramFilePath) || `file_${Date.now()}`;
+    const destName = `${Date.now()}_${originalName}`;
+    const destPath = path.join(INCOMING_DIR, destName);
+    fs.writeFileSync(destPath, buffer);
+    logger.info(`[FileDownload] Saved local copy: ${destPath}`);
+  } catch (err) {
+    logger.warn(`[FileDownload] Failed to save local copy: ${(err as Error).message}`);
+  }
 }
 
 export function buildTelegramFileUrl(filePath: string): string {
@@ -69,6 +87,8 @@ export async function downloadTelegramFile(api: Api, fileId: string): Promise<Do
   const buffer = Buffer.from(arrayBuffer);
 
   logger.debug(`[FileDownload] Downloaded ${buffer.length} bytes`);
+
+  saveLocalCopy(buffer, file.file_path);
 
   return {
     buffer,

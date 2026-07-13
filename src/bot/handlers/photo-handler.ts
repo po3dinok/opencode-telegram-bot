@@ -42,6 +42,10 @@ export async function handlePhotoMessage(ctx: Context, deps: PhotoHandlerDeps): 
   const processPrompt = deps.processPrompt ?? processUserPrompt;
 
   try {
+    // Download and save locally FIRST, regardless of model capabilities
+    await ctx.reply(t("bot.photo_downloading"));
+    const downloadedFile = await downloadFile(ctx.api, largestPhoto.file_id);
+
     const storedModel = getStored();
     const capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
 
@@ -56,9 +60,6 @@ export async function handlePhotoMessage(ctx: Context, deps: PhotoHandlerDeps): 
       }
       return;
     }
-
-    await ctx.reply(t("bot.photo_downloading"));
-    const downloadedFile = await downloadFile(ctx.api, largestPhoto.file_id);
     const filePart: FilePartInput = {
       type: "file",
       mime: "image/jpeg",
