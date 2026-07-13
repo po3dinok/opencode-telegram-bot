@@ -140,6 +140,49 @@ For multi-step tasks, state a brief plan:
 - Avoid fragile one-liners that can break in PowerShell.
 - Use absolute paths when working with file tools (`read`, `write`, `edit`).
 
+### Learn — обучение агента
+
+**Capture knowledge continuously — don't let lessons evaporate.**
+
+Два слоя: `memory` (хранилище Facts/ErrorLog/SQLite) и `learn` (анализатор + создание скиллов).
+Полный протокол — в скилле `learn` (`~/.agents/skills/learn/SKILL.md`).
+
+**Фаза 1 — Сбор сигналов (всегда в работе):**
+- User corrections, preferences, or repeated patterns → capture
+- Errors, dead ends, bug root causes → capture (записать в ErrorLog)
+- New facts about config, tools, environment → capture
+
+**Фаза 2 — Запись в память (через `memory`):**
+- Факт → `Knowledge-Base/<Project>/Facts/<Topic>.md`
+- Ошибка → `Knowledge-Base/<Project>/ErrorLog.md`
+- Предпочтение → `~/.autolearn/personas/default/user-profile.md`
+
+**Фаза 3 — Создание скиллов (адаптивный порог):**
+- Безопасность/runtime-падение → порог 1 повтор
+- Баги/code-паттерны → порог 2 повтора
+- Предпочтения → порог 1 повтор
+- Косметика → порог 4+ повтора
+- Скилл пишется в `~/.agents/skills/<name>/SKILL.md` (кросс-проектный)
+
+**Фаза 4 — Duty Cycle (каждые 5 todo):**
+- Сканирование ErrorLog на повторяющиеся категории
+- Кросс-проектный обзор: grep по `Knowledge-Base/*/ErrorLog.md`
+- Feedback loop: проверка, что созданные скиллы используются
+- GC: архивация фактов старше 90 дней
+
+**Фаза 5 — Обобщение (каждые 3 duty cycle):**
+- Объединение пересекающихся скиллов
+- Продвижение повторяющихся паттернов в AGENTS.md
+
+**Триггеры:**
+- Каждые 5 todo → duty cycle
+- Раз в день (первый todo) → duty cycle (даже если счётчик не накоплен)
+- Раз в неделю → обобщение + полный feedback loop
+- Баг найден → ErrorLog
+- «запомни», «зафиксируй», «сохрани» → записать
+- Архитектурное решение → факт + обоснование
+- Ручной: «проанализируй сессию», «проверь скиллы», «GC»
+
 ## Coding rules
 
 ### Language
@@ -275,3 +318,10 @@ Full docs: https://opencode.ai/docs/sdk
 5. After code changes, run quality checks: `npm run build`, `npm run lint`, and `npm test`.
 6. Update checkboxes in `PRODUCT.md` when relevant tasks are completed.
 7. Keep code clean, consistent, and maintainable.
+
+### Knowledge-Base
+
+- `Knowledge-Base/opencode-telegram-bot/State.md` — состояние проекта (читать первым)
+- `Knowledge-Base/opencode-telegram-bot/Хроника.md` — хронология изменений
+- `Knowledge-Base/opencode-telegram-bot/Facts/` — накопленные знания (архитектура, потоки, факты)
+- `Knowledge-Base/opencode-telegram-bot/Decisions/` — архитектурные решения
