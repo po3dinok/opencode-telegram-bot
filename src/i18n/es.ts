@@ -11,6 +11,7 @@ export const es: I18nDictionary = {
   "cmd.description.projects": "Listar proyectos",
   "cmd.description.worktree": "Cambiar worktrees de git",
   "cmd.description.task": "Crear tarea programada",
+  "cmd.description.task_add": "Agregar tarea programada (Uso: /task_add horario | título | descripción)",
   "cmd.description.tasklist": "Ver tareas programadas",
   "cmd.description.commands": "Comandos personalizados",
   "cmd.description.skills": "Catálogo de skills",
@@ -87,6 +88,7 @@ export const es: I18nDictionary = {
     "⏳ El agente ya está ejecutando una tarea. Espera a que termine o usa /abort para interrumpir la ejecución actual.",
   "bot.session_reset_project_mismatch":
     "⚠️ La sesión activa no coincide con el proyecto seleccionado, así que se reinició. Usa /sessions para elegir una o /new para crear una nueva.",
+  "bot.opencode_not_ready": "⏳ El servidor OpenCode aún no está listo. Verifique el estado con /status o espere unos segundos.",
   "bot.prompt_send_error": "No se pudo enviar la solicitud a OpenCode.",
   "bot.session_error": "🔴 OpenCode devolvió un error: {message}",
   "bot.session_retry":
@@ -133,6 +135,7 @@ export const es: I18nDictionary = {
   "status.line.mode": "Agente: {mode}",
   "status.line.model": "Modelo: {model}",
   "status.line.tts": "Respuestas de audio: {tts}",
+  "status.line.bot_uptime": "Tiempo activo del bot: {uptime}",
   "status.tts.off": "Desactivadas",
   "status.tts.all": "Todo",
   "status.tts.auto": "Auto",
@@ -180,6 +183,11 @@ export const es: I18nDictionary = {
   "projects.selected":
     "✅ Proyecto seleccionado: {project}\n\n📋 La sesión se reinició. Usa /sessions o /new para este proyecto.",
   "projects.select_error": "🔴 No se pudo seleccionar el proyecto.",
+
+  "queue.position": "✅ Tu mensaje ha sido puesto en cola. Posición: {position}.",
+  "queue.drained": "▶️ Procesando solicitud en cola. Restantes en la cola: {remaining}.",
+  "queue.full": "⚠️ La cola está llena ({maxSize} máx.). Espera o usa /abort.",
+  "queue.drain_failed": "🔴 Error al procesar la solicitud en cola. Restantes: {remaining}.",
 
   "sessions.project_not_selected":
     "🏗 No hay un proyecto seleccionado.\n\nPrimero selecciona un proyecto con /projects.",

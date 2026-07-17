@@ -11,6 +11,7 @@ export const fr: I18nDictionary = {
   "cmd.description.projects": "Lister les projets",
   "cmd.description.worktree": "Changer de worktree git",
   "cmd.description.task": "Créer une tâche planifiée",
+  "cmd.description.task_add": "Ajouter une tâche planifiée (Utilisation: /task_add horaire | titre | description)",
   "cmd.description.tasklist": "Afficher les tâches planifiées",
   "cmd.description.commands": "Commandes personnalisées",
   "cmd.description.skills": "Catalogue de skills",
@@ -86,6 +87,7 @@ export const fr: I18nDictionary = {
     "⏳ L'agent exécute déjà une tâche. Attendez la fin ou utilisez /abort pour interrompre l'exécution en cours.",
   "bot.session_reset_project_mismatch":
     "⚠️ La session active ne correspond pas au projet sélectionné, elle a donc été réinitialisée. Utilisez /sessions pour en choisir une ou /new pour créer une nouvelle session.",
+  "bot.opencode_not_ready": "⏳ Le serveur OpenCode n'est pas encore prêt. Vérifiez le statut avec /status ou attendez quelques secondes.",
   "bot.prompt_send_error": "Impossible d'envoyer la requête à OpenCode.",
   "bot.session_error": "🔴 OpenCode a renvoyé une erreur : {message}",
   "bot.session_retry":
@@ -135,6 +137,7 @@ export const fr: I18nDictionary = {
   "status.line.mode": "Agent : {mode}",
   "status.line.model": "Modèle : {model}",
   "status.line.tts": "Réponses audio : {tts}",
+  "status.line.bot_uptime": "Temps de fonctionnement du bot : {uptime}",
   "status.tts.off": "Désactivées",
   "status.tts.all": "Tout",
   "status.tts.auto": "Auto",
@@ -182,6 +185,11 @@ export const fr: I18nDictionary = {
   "projects.selected":
     "✅ Projet sélectionné : {project}\n\n📋 La session a été réinitialisée. Utilisez /sessions ou /new pour ce projet.",
   "projects.select_error": "🔴 Impossible de sélectionner le projet.",
+
+  "queue.position": "✅ Votre message a été mis en file d'attente. Position : {position}.",
+  "queue.drained": "▶️ Traitement de la requête en file d'attente. Restant dans la file : {remaining}.",
+  "queue.full": "⚠️ La file d'attente est pleine ({maxSize} max). Veuillez patienter ou utiliser /abort.",
+  "queue.drain_failed": "🔴 Échec du traitement de la requête en file d'attente. Restant : {remaining}.",
 
   "sessions.project_not_selected":
     "🏗 Aucun projet n'est sélectionné.\n\nSélectionnez d'abord un projet avec /projects.",

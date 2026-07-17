@@ -11,6 +11,7 @@ export const ru: I18nDictionary = {
   "cmd.description.projects": "Список проектов",
   "cmd.description.worktree": "Переключить git worktree",
   "cmd.description.task": "Создать задачу по расписанию",
+  "cmd.description.task_add": "Добавить задачу (Использование: /task_add расписание | заголовок | описание)",
   "cmd.description.tasklist": "Список задач по расписанию",
   "cmd.description.commands": "Пользовательские команды",
   "cmd.description.skills": "Каталог скиллов",
@@ -82,6 +83,7 @@ export const ru: I18nDictionary = {
     "⏳ Агент уже выполняет задачу. Дождитесь завершения или используйте /abort, чтобы прервать текущий запуск.",
   "bot.session_reset_project_mismatch":
     "⚠️ Активная сессия не соответствует выбранному проекту, поэтому была сброшена. Используйте /sessions для выбора или /new для создания новой сессии.",
+  "bot.opencode_not_ready": "⏳ Сервер OpenCode ещё не готов. Проверьте статус командой /status или подождите несколько секунд.",
   "bot.prompt_send_error": "Не удалось отправить запрос в OpenCode.",
   "bot.session_error": "🔴 OpenCode вернул ошибку: {message}",
   "bot.session_retry":
@@ -125,6 +127,7 @@ export const ru: I18nDictionary = {
   "status.line.mode": "Агент: {mode}",
   "status.line.model": "Модель: {model}",
   "status.line.tts": "Аудиоответы: {tts}",
+  "status.line.bot_uptime": "Бот работает: {uptime}",
   "status.tts.off": "Выкл",
   "status.tts.all": "Все",
   "status.tts.auto": "Авто",
@@ -171,6 +174,11 @@ export const ru: I18nDictionary = {
   "projects.selected":
     "✅ Проект выбран: {project}\n\n📋 Сессия сброшена. Используйте /sessions или /new для работы с этим проектом.",
   "projects.select_error": "🔴 Ошибка при выборе проекта.",
+
+  "queue.position": "✅ Ваше сообщение поставлено в очередь. Позиция: {position}.",
+  "queue.drained": "▶️ Обрабатываю отложенный запрос. Осталось в очереди: {remaining}.",
+  "queue.full": "⚠️ Очередь переполнена ({maxSize} макс.). Подождите или используйте /abort.",
+  "queue.drain_failed": "🔴 Не удалось обработать отложенный запрос. Осталось: {remaining}.",
 
   "sessions.project_not_selected":
     "🏗 Проект не выбран.\n\nСначала выберите проект командой /projects.",

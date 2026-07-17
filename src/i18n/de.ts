@@ -11,6 +11,7 @@ export const de: I18nDictionary = {
   "cmd.description.projects": "Projekte auflisten",
   "cmd.description.worktree": "Git-Worktrees wechseln",
   "cmd.description.task": "Geplante Aufgabe erstellen",
+  "cmd.description.task_add": "Geplante Aufgabe hinzufügen (Verwendung: /task_add Zeitplan | Titel | Beschreibung)",
   "cmd.description.tasklist": "Geplante Aufgaben anzeigen",
   "cmd.description.commands": "Benutzerdefinierte Befehle",
   "cmd.description.skills": "Skill-Katalog",
@@ -86,6 +87,7 @@ export const de: I18nDictionary = {
     "⏳ Agent führt bereits eine Aufgabe aus. Warte auf Abschluss oder nutze /abort, um den aktuellen Lauf zu unterbrechen.",
   "bot.session_reset_project_mismatch":
     "⚠️ Die aktive Sitzung passt nicht zum ausgewählten Projekt und wurde daher zurückgesetzt. Nutze /sessions zur Auswahl oder /new, um eine neue Sitzung zu erstellen.",
+  "bot.opencode_not_ready": "⏳ Der OpenCode-Server ist noch nicht bereit. Überprüfen Sie den Status mit /status oder warten Sie einige Sekunden.",
   "bot.prompt_send_error": "Anfrage konnte nicht an OpenCode gesendet werden.",
   "bot.session_error": "🔴 OpenCode meldete einen Fehler: {message}",
   "bot.session_retry":
@@ -132,6 +134,7 @@ export const de: I18nDictionary = {
   "status.line.mode": "Agent: {mode}",
   "status.line.model": "Modell: {model}",
   "status.line.tts": "Audioantworten: {tts}",
+  "status.line.bot_uptime": "Bot-Laufzeit: {uptime}",
   "status.tts.off": "Aus",
   "status.tts.all": "Alle",
   "status.tts.auto": "Auto",
@@ -180,6 +183,11 @@ export const de: I18nDictionary = {
   "projects.selected":
     "✅ Projekt ausgewählt: {project}\n\n📋 Sitzung wurde zurückgesetzt. Nutze /sessions oder /new für dieses Projekt.",
   "projects.select_error": "🔴 Projekt konnte nicht ausgewählt werden.",
+
+  "queue.position": "✅ Deine Nachricht wurde in die Warteschlange gestellt. Position: {position}.",
+  "queue.drained": "▶️ Verarbeite anstehende Anfrage. Verbleibend in der Warteschlange: {remaining}.",
+  "queue.full": "⚠️ Warteschlange ist voll ({maxSize} max.). Bitte warten oder /abort verwenden.",
+  "queue.drain_failed": "🔴 Verarbeitung der anstehenden Anfrage fehlgeschlagen. Verbleibend: {remaining}.",
 
   "sessions.project_not_selected":
     "🏗 Projekt ist nicht ausgewählt.\n\nWähle zuerst ein Projekt mit /projects.",

@@ -18,6 +18,7 @@ export const ar: I18nDictionary = {
   "cmd.description.projects": "عرض المشاريع",
   "cmd.description.worktree": "التبديل بين نسخ العمل في Git",
   "cmd.description.task": "إنشاء مهمة مجدولة",
+  "cmd.description.task_add": "إضافة مهمة مجدولة (الاستخدام: /task_add جدول | عنوان | وصف)",
   "cmd.description.tasklist": "عرض المهام المجدولة",
   "cmd.description.commands": "الأوامر المخصصة",
   "cmd.description.skills": "قائمة المهارات",
@@ -86,6 +87,7 @@ export const ar: I18nDictionary = {
     "⏳ الوكيل مشغول بتنفيذ مهمة الآن. انتظر حتى ينتهي، أو استخدم /abort لإيقاف المهمة الحالية.",
   "bot.session_reset_project_mismatch":
     "⚠️ الجلسة النشطة مرتبطة بمشروع مختلف، لذلك تمت إعادة ضبطها. استخدم /sessions لاختيار جلسة أو /new لبدء جلسة جديدة.",
+  "bot.opencode_not_ready": "⏳ خادم OpenCode ليس جاهزًا بعد. تحقق من الحالة باستخدام /status أو انتظر بضع ثوانٍ.",
   "bot.prompt_send_error": "تعذر إرسال الطلب إلى OpenCode.",
   "bot.session_error": "🔴 أعاد OpenCode الخطأ التالي: {message}",
   "bot.session_retry":
@@ -127,6 +129,7 @@ export const ar: I18nDictionary = {
   "status.line.mode": "الوكيل: {mode}",
   "status.line.model": "النموذج: {model}",
   "status.line.tts": "الردود الصوتية: {tts}",
+  "status.line.bot_uptime": "وقت تشغيل البوت: {uptime}",
   "status.tts.off": "معطّلة",
   "status.tts.all": "الكل",
   "status.tts.auto": "تلقائي",
@@ -172,6 +175,11 @@ export const ar: I18nDictionary = {
   "projects.selected":
     "✅ تم اختيار المشروع: {project}\n\n📋 تمت إعادة ضبط الجلسة الحالية. استخدم /sessions لاختيار جلسة أو /new لبدء جلسة جديدة.",
   "projects.select_error": "🔴 تعذر اختيار المشروع.",
+
+  "queue.position": "✅ تم وضع رسالتك في قائمة الانتظار. المكان: {position}.",
+  "queue.drained": "▶️ جارٍ معالجة الطلب في قائمة الانتظار. المتبقي في القائمة: {remaining}.",
+  "queue.full": "⚠️ قائمة الانتظار ممتلئة ({maxSize} كحد أقصى). انتظر أو استخدم /abort.",
+  "queue.drain_failed": "🔴 فشل معالجة الطلب في قائمة الانتظار. المتبقي: {remaining}.",
 
   "sessions.project_not_selected":
     "🏗 لم تحدد مشروعًا بعد.\n\nاختر مشروعًا أولًا باستخدام /projects.",

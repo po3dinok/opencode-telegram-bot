@@ -9,6 +9,7 @@ export const en = {
   "cmd.description.projects": "List projects",
   "cmd.description.worktree": "Switch git worktrees",
   "cmd.description.task": "Create a scheduled task",
+  "cmd.description.task_add": "Add a scheduled task (Usage: /task_add schedule | title | description)",
   "cmd.description.tasklist": "List scheduled tasks",
   "cmd.description.commands": "Custom commands",
   "cmd.description.skills": "Skills catalog",
@@ -83,6 +84,7 @@ export const en = {
     "⏳ Agent is already running a task. Wait for completion or use /abort to interrupt current run.",
   "bot.session_reset_project_mismatch":
     "⚠️ Active session does not match the selected project, so it was reset. Use /sessions to pick one or /new to create a new session.",
+  "bot.opencode_not_ready": "⏳ OpenCode server is not ready yet. Check status with /status or wait a few seconds.",
   "bot.prompt_send_error": "Failed to send request to OpenCode.",
   "bot.session_error": "🔴 OpenCode returned an error: {message}",
   "bot.session_retry":
@@ -125,6 +127,7 @@ export const en = {
   "status.line.mode": "Agent: {mode}",
   "status.line.model": "Model: {model}",
   "status.line.tts": "Audio replies: {tts}",
+  "status.line.bot_uptime": "Bot uptime: {uptime}",
   "status.tts.off": "Off",
   "status.tts.all": "All",
   "status.tts.auto": "Auto",
@@ -172,6 +175,11 @@ export const en = {
   "projects.selected":
     "✅ Project selected: {project}\n\n📋 Session was reset. Use /sessions or /new for this project.",
   "projects.select_error": "🔴 Failed to select project.",
+
+  "queue.position": "✅ Your message has been queued. Position: {position}.",
+  "queue.drained": "▶️ Processing queued prompt. Remaining in queue: {remaining}.",
+  "queue.full": "⚠️ Queue is full ({maxSize} max). Please wait or use /abort.",
+  "queue.drain_failed": "🔴 Failed to process queued prompt. Remaining: {remaining}.",
 
   "sessions.project_not_selected":
     "🏗 Project is not selected.\n\nFirst select a project with /projects.",

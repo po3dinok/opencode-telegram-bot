@@ -11,6 +11,7 @@ export const zh: I18nDictionary = {
   "cmd.description.projects": "列出项目",
   "cmd.description.worktree": "切换 git worktree",
   "cmd.description.task": "创建定时任务",
+  "cmd.description.task_add": "添加定时任务 (用法: /task_add 时间表 | 标题 | 描述)",
   "cmd.description.tasklist": "查看定时任务",
   "cmd.description.commands": "自定义命令",
   "cmd.description.skills": "技能目录",
@@ -75,6 +76,7 @@ export const zh: I18nDictionary = {
   "bot.session_busy": "⏳ 代理正在执行任务。请等待完成，或使用 /abort 中断当前运行。",
   "bot.session_reset_project_mismatch":
     "⚠️ 活动会话与所选项目不匹配，因此已重置。使用 /sessions 选择一个会话，或 /new 创建新会话。",
+  "bot.opencode_not_ready": "⏳ OpenCode 服务器尚未就绪。请使用 /status 检查状态或等待几秒钟。",
   "bot.prompt_send_error": "向 OpenCode 发送请求失败。",
   "bot.session_error": "🔴 OpenCode 返回错误：{message}",
   "bot.session_retry": "🔁 {message}\n\n提供方在重复重试时持续返回同一错误。使用 /abort 可停止。",
@@ -115,6 +117,7 @@ export const zh: I18nDictionary = {
   "status.line.mode": "Agent：{mode}",
   "status.line.model": "模型：{model}",
   "status.line.tts": "语音回复：{tts}",
+  "status.line.bot_uptime": "机器人运行时间：{uptime}",
   "status.tts.off": "关闭",
   "status.tts.all": "全部",
   "status.tts.auto": "自动",
@@ -159,6 +162,11 @@ export const zh: I18nDictionary = {
   "projects.selected":
     "✅ 已选择项目：{project}\n\n📋 会话已重置。请在此项目中使用 /sessions 或 /new。",
   "projects.select_error": "🔴 选择项目失败。",
+
+  "queue.position": "✅ 你的消息已加入队列。位置：{position}。",
+  "queue.drained": "▶️ 正在处理队列中的提示。队列剩余：{remaining}。",
+  "queue.full": "⚠️ 队列已满（最多 {maxSize} 个）。请等待或使用 /abort。",
+  "queue.drain_failed": "🔴 处理队列中的提示失败。剩余：{remaining}。",
 
   "sessions.project_not_selected": "🏗 未选择项目。\n\n请先使用 /projects 选择一个项目。",
   "sessions.empty": "📭 未找到会话。\n\n使用 /new 创建新会话。",
