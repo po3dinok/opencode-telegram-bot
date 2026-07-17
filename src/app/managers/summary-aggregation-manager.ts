@@ -263,6 +263,8 @@ class SummaryAggregator {
   private chatId: number | null = null;
   private typingTimer: ReturnType<typeof setInterval> | null = null;
   private typingIndicatorEnabled = true;
+  private lastTypingErrorTs = 0;
+  private readonly TYPING_ERROR_COOLDOWN_MS = 30_000;
   private partHashes: Map<string, Set<string>> = new Map();
   private trackedSessionParents: Map<string, string | null> = new Map();
   private subagentStates: Map<string, SubagentState> = new Map();
@@ -380,11 +382,21 @@ class SummaryAggregator {
     }
 
     const sendTyping = () => {
-      if (this.bot && this.chatId) {
-        this.bot.api.sendChatAction(this.chatId, "typing").catch((err) => {
-          logger.error("Failed to send typing action:", err);
-        });
+      if (!this.bot || !this.chatId) {
+        return;
       }
+
+      // If a recent sendChatAction failed due to a network issue,
+      // back off for TYPING_ERROR_COOLDOWN_MS to avoid hammering the proxy
+      const timeSinceLastError = Date.now() - this.lastTypingErrorTs;
+      if (timeSinceLastError < this.TYPING_ERROR_COOLDOWN_MS) {
+        return;
+      }
+
+      this.bot.api.sendChatAction(this.chatId, "typing").catch((err) => {
+        logger.error("Failed to send typing action:", err);
+        this.lastTypingErrorTs = Date.now();
+      });
     };
 
     sendTyping();

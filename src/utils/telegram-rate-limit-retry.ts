@@ -15,6 +15,11 @@ function getErrorMessage(error: unknown): string {
 
   if (error instanceof Error) {
     parts.push(error.message);
+
+    // Include cause chain if available
+    if (error.cause instanceof Error) {
+      parts.push(`cause: ${error.cause.message}`);
+    }
   }
 
   if (typeof error === "object" && error !== null) {
@@ -24,7 +29,7 @@ function getErrorMessage(error: unknown): string {
     }
 
     const message = Reflect.get(error, "message");
-    if (typeof message === "string") {
+    if (typeof message === "string" && !(error instanceof Error)) {
       parts.push(message);
     }
   }
@@ -34,6 +39,55 @@ function getErrorMessage(error: unknown): string {
   }
 
   return parts.join("\n");
+}
+
+/**
+ * Returns true if the error looks like a transient network-level failure
+ * (proxy drop, DNS failure, connection reset, socket timeout, etc.)
+ * that may succeed on retry once connectivity is restored.
+ */
+function isTransientNetworkError(error: unknown): boolean {
+  const message = getErrorMessage(error).toLowerCase();
+
+  // grammY/Telegram-specific network failure pattern:
+  //   HttpError: Network request for 'sendChatAction' failed! (error)
+  if (/network request for/i.test(message) && /failed/i.test(message)) {
+    return true;
+  }
+
+  // Common Node.js system error codes
+  const nodeErrorPatterns = [
+    "econnrefused",
+    "econnreset",
+    "enotfound",
+    "etimedout",
+    "eai_again",
+    "ehostunreach",
+    "enetunreach",
+    "epipe",
+    "socket hang up",
+    "socket closed",
+    "socket timeout",
+    "fetch failed",
+    "request body stream error",
+    "connection refused",
+    "connection reset",
+    "connection closed",
+    "connection destroyed",
+    "name not resolved",
+    "getaddrinfo",
+    "read econnreset",
+    "write econnreset",
+    "proxy",
+    "tunnel connection failed",
+  ];
+
+  return nodeErrorPatterns.some((pattern) => message.includes(pattern));
+}
+
+/** Add jitter to a delay so concurrent retries don't thundering-herd. */
+function withJitter(delayMs: number): number {
+  return delayMs * (0.5 + Math.random() * 0.5);
 }
 
 function getRetryAfterSecondsFromError(error: unknown): number | null {
@@ -100,6 +154,32 @@ export function getTelegramRetryAfterMs(
   return Math.max(1, Math.floor(fallbackDelayMs));
 }
 
+const NETWORK_RETRY_BASE_MS = 1000;
+const NETWORK_RETRY_MAX_MS = 15_000;
+
+function getRetryDelayMs(
+  error: unknown,
+  fallbackDelayMs: number,
+): { delayMs: number; isNetwork: boolean } | null {
+  // Priority 1: Telegram rate-limit (HTTP 429) — use the server's retry_after
+  if (isTelegramRateLimitError(error)) {
+    const retryAfterSeconds = getRetryAfterSecondsFromError(error);
+    if (retryAfterSeconds !== null) {
+      return { delayMs: retryAfterSeconds * 1000, isNetwork: false };
+    }
+    // No retry_after header but still a 429 — use fallback
+    return { delayMs: Math.max(1, Math.floor(fallbackDelayMs)), isNetwork: false };
+  }
+
+  // Priority 2: Transient network error — use exponential backoff
+  if (isTransientNetworkError(error)) {
+    return { delayMs: NETWORK_RETRY_BASE_MS, isNetwork: true };
+  }
+
+  // Not retryable
+  return null;
+}
+
 export async function withTelegramRateLimitRetry<T>(
   operation: () => Promise<T>,
   options?: TelegramRateLimitRetryOptions,
@@ -112,18 +192,32 @@ export async function withTelegramRateLimitRetry<T>(
     try {
       return await operation();
     } catch (error) {
-      const retryAfterMs = getTelegramRetryAfterMs(error, fallbackDelayMs);
-      if (retryAfterMs === null || attempt >= maxRetries) {
+      const info = getRetryDelayMs(error, fallbackDelayMs);
+      if (info === null || attempt >= maxRetries) {
         throw error;
       }
 
       attempt += 1;
+
+      // Network errors get exponential backoff; rate limits use server-provided delay
+      let delayMs: number;
+      if (info.isNetwork) {
+        const clamped = Math.min(
+          NETWORK_RETRY_BASE_MS * Math.pow(2, attempt),
+          NETWORK_RETRY_MAX_MS,
+        );
+        delayMs = withJitter(clamped);
+      } else {
+        delayMs = info.delayMs;
+      }
+
       options?.onRetry?.({
         attempt,
-        retryAfterMs,
+        retryAfterMs: delayMs,
         error,
       });
-      await wait(retryAfterMs);
+
+      await wait(delayMs);
     }
   }
 }
