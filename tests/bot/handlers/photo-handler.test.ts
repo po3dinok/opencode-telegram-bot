@@ -92,8 +92,13 @@ describe("bot/handlers/photo-handler", () => {
 
     await handlePhotoMessage(ctx, deps);
 
-    expect(replyMock).toHaveBeenCalledWith(t("bot.photo_model_no_image"));
-    expect(downloadMock).not.toHaveBeenCalled();
-    expect(processPromptMock).toHaveBeenCalledWith(ctx, "Use this caption", deps);
+    expect(replyMock).toHaveBeenCalledWith(t("bot.photo_downloading"));
+    expect(replyMock).toHaveBeenCalledWith(t("bot.file_saved_locally"));
+    expect(downloadMock).toHaveBeenCalledWith(ctx.api, "large-photo");
+    expect(processPromptMock).toHaveBeenCalledWith(
+      ctx,
+      expect.stringContaining("Use this caption"),
+      deps,
+    );
   });
 });

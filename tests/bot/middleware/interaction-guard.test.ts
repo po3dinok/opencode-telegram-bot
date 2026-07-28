@@ -274,7 +274,7 @@ describe("interactionGuardMiddleware", () => {
     expect(ctx.reply).toHaveBeenCalledWith(t("bot.session_busy"));
   });
 
-  it("blocks plain text while busy with generic blocked message", async () => {
+  it("allows plain text while busy — prompt queue handles it", async () => {
     foregroundSessionState.markBusy("session-1", "D:\\Projects\\Repo");
 
     const ctx = createTextContext("hello");
@@ -282,11 +282,11 @@ describe("interactionGuardMiddleware", () => {
 
     await interactionGuardMiddleware(ctx, next);
 
-    expect(next).not.toHaveBeenCalled();
-    expect(ctx.reply).toHaveBeenCalledWith(t("bot.session_busy"));
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(ctx.reply).not.toHaveBeenCalled();
   });
 
-  it("passes through after on-demand reconciliation clears stale busy state", async () => {
+  it("passes through plain text while busy without reconciliation — prompt queue handles it", async () => {
     foregroundSessionState.markBusy("session-1", "D:\\Projects\\Repo");
     mocked.reconcileForegroundBusyStateMock.mockImplementationOnce(async () => {
       foregroundSessionState.markIdle("session-1");
@@ -297,22 +297,10 @@ describe("interactionGuardMiddleware", () => {
 
     await interactionGuardMiddleware(ctx, next);
 
-    expect(mocked.reconcileForegroundBusyStateMock).toHaveBeenCalledTimes(1);
+    // Plain text is allowed directly, no reconciliation needed
+    expect(mocked.reconcileForegroundBusyStateMock).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledTimes(1);
     expect(ctx.reply).not.toHaveBeenCalled();
-  });
-
-  it("keeps blocking after on-demand reconciliation leaves state busy", async () => {
-    foregroundSessionState.markBusy("session-1", "D:\\Projects\\Repo");
-
-    const ctx = createTextContext("hello");
-    const next: NextFunction = vi.fn().mockResolvedValue(undefined);
-
-    await interactionGuardMiddleware(ctx, next);
-
-    expect(mocked.reconcileForegroundBusyStateMock).toHaveBeenCalledTimes(1);
-    expect(next).not.toHaveBeenCalled();
-    expect(ctx.reply).toHaveBeenCalledWith(t("bot.session_busy"));
   });
 
   it("blocks callback while busy without active question or permission", async () => {

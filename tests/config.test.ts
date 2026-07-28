@@ -164,7 +164,7 @@ describe("config boolean env parsing", () => {
 
     const config = await loadConfig();
 
-    expect(config.bot.responseStreamThrottleMs).toBe(1000);
+    expect(config.bot.responseStreamThrottleMs).toBe(2000);
   });
 
   it("parses RESPONSE_STREAM_THROTTLE_MS as a positive integer", async () => {
@@ -180,7 +180,7 @@ describe("config boolean env parsing", () => {
 
     const config = await loadConfig();
 
-    expect(config.bot.responseStreamThrottleMs).toBe(1000);
+    expect(config.bot.responseStreamThrottleMs).toBe(2000);
   });
 
   it("uses default bash tool display length when env is missing", async () => {

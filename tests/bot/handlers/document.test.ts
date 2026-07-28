@@ -239,8 +239,13 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.model_no_pdf"));
-      expect(processPromptMock).not.toHaveBeenCalled();
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_saved_locally"));
+      expect(processPromptMock).toHaveBeenCalledWith(
+        ctx,
+        expect.stringContaining("--- File: document.pdf ---"),
+        deps,
+      );
     });
 
     it("sends caption-only when model does not support PDF but caption exists", async () => {
@@ -262,7 +267,11 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(processPromptMock).toHaveBeenCalledWith(ctx, "Summarize this document", deps);
+      expect(processPromptMock).toHaveBeenCalledWith(
+        ctx,
+        expect.stringContaining("Summarize this document"),
+        deps,
+      );
     });
   });
 
@@ -317,9 +326,14 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.photo_model_no_image"));
-      expect(downloadMock).not.toHaveBeenCalled();
-      expect(processPromptMock).not.toHaveBeenCalled();
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_saved_locally"));
+      expect(downloadMock).toHaveBeenCalled();
+      expect(processPromptMock).toHaveBeenCalledWith(
+        ctx,
+        expect.stringContaining("--- File: photo.png ---"),
+        deps,
+      );
     });
 
     it("sends caption-only when model does not support images but caption exists", async () => {
@@ -341,8 +355,12 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(downloadMock).not.toHaveBeenCalled();
-      expect(processPromptMock).toHaveBeenCalledWith(ctx, "Describe this image", deps);
+      expect(downloadMock).toHaveBeenCalled();
+      expect(processPromptMock).toHaveBeenCalledWith(
+        ctx,
+        expect.stringContaining("Describe this image"),
+        deps,
+      );
     });
   });
 
@@ -492,8 +510,13 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.model_no_pdf"));
-      expect(processPromptMock).toHaveBeenCalledWith(ctx, "Summarize", deps);
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_saved_locally"));
+      expect(processPromptMock).toHaveBeenCalledWith(
+        ctx,
+        expect.stringContaining("Summarize"),
+        deps,
+      );
     });
   });
 

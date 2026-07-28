@@ -313,7 +313,7 @@ describe("interaction guard", () => {
     expect(blockedDecision.busy).toBe(true);
   });
 
-  it("blocks start, plain text, and media while busy without interaction", () => {
+  it("blocks /start, voice, and photo but allows plain text while busy without interaction", () => {
     foregroundSessionState.markBusy("session-1", "D:\\Projects\\Repo");
 
     const startDecision = resolveInteractionGuardDecision(createContext({ text: "/start" }));
@@ -323,8 +323,9 @@ describe("interaction guard", () => {
 
     expect(startDecision.allow).toBe(false);
     expect(startDecision.reason).toBe("command_not_allowed");
-    expect(textDecision.allow).toBe(false);
-    expect(textDecision.reason).toBe("expected_text");
+    // Plain text is allowed through — processUserPrompt will use the prompt queue
+    expect(textDecision.allow).toBe(true);
+    expect(textDecision.busy).toBe(true);
     expect(voiceDecision.allow).toBe(false);
     expect(voiceDecision.reason).toBe("expected_text");
     expect(photoDecision.allow).toBe(false);
