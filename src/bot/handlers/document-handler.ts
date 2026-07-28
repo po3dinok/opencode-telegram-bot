@@ -19,7 +19,7 @@ export interface DocumentHandlerDeps extends ProcessPromptDeps {
   downloadFile?: (
     api: Context["api"],
     fileId: string,
-  ) => Promise<{ buffer: Buffer; filePath: string }>;
+  ) => Promise<{ buffer: Buffer; filePath: string; localFilePath?: string }>;
   getModelCapabilities?: (
     providerId: string,
     modelId: string,
@@ -31,6 +31,36 @@ export interface DocumentHandlerDeps extends ProcessPromptDeps {
     deps: ProcessPromptDeps,
     fileParts?: FilePartInput[],
   ) => Promise<boolean>;
+}
+
+interface FileReferencePromptParams {
+  filename: string;
+  localFilePath: string | undefined;
+  caption: string;
+}
+
+/** Build a prompt that tells the model about a locally saved file it can read with its tools. */
+function buildFileReferencePrompt(params: FileReferencePromptParams): string {
+  const { filename, localFilePath, caption } = params;
+  let pathNote: string;
+  if (localFilePath) {
+    pathNote = `Saved to: ${localFilePath}`;
+  } else {
+    pathNote = `File was received but could not be saved locally.`;
+  }
+
+  const lines: string[] = [
+    `--- File: ${filename} ---`,
+    pathNote,
+    `The user sent this file. Use your tools (read, bash) to read it directly from the local path if needed.`,
+    `--- End of file reference ---`,
+  ];
+
+  if (caption.trim().length > 0) {
+    lines.push("", `User's caption: ${caption}`);
+  }
+
+  return lines.join("\n");
 }
 
 export async function handleDocumentMessage(
@@ -92,11 +122,14 @@ export async function handleDocumentMessage(
         logger.warn(
           `[Document] Model ${storedModel.providerID}/${storedModel.modelID} doesn't support image input`,
         );
-        await ctx.reply(t("bot.photo_model_no_image"));
-
-        if (caption.trim().length > 0) {
-          await processPrompt(ctx, caption, deps);
-        }
+        // File is already saved locally — tell the model where to find it
+        const promptWithPath = buildFileReferencePrompt({
+          filename,
+          localFilePath: downloadedFile.localFilePath,
+          caption,
+        });
+        await ctx.reply(t("bot.file_saved_locally"));
+        await processPrompt(ctx, promptWithPath, deps);
         return;
       }
 
@@ -161,12 +194,16 @@ export async function handleDocumentMessage(
           }
         } else {
           logger.warn(
-            `[Document] Model doesn't support PDF input and DOC_EXTRACTOR_URL is not configured`,
+            `[Document] Model doesn't support PDF input and DOC_EXTRACTOR_URL is not configured — sending file path to model`,
           );
-          await ctx.reply(t("bot.model_no_pdf"));
-          if (caption.trim().length > 0) {
-            await processPrompt(ctx, caption, deps);
-          }
+          // File is already saved locally — tell the model where to find it
+          const promptWithPath = buildFileReferencePrompt({
+            filename,
+            localFilePath: downloadedFile.localFilePath,
+            caption,
+          });
+          await ctx.reply(t("bot.file_saved_locally"));
+          await processPrompt(ctx, promptWithPath, deps);
         }
         return;
       }

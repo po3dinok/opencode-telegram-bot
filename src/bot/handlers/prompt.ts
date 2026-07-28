@@ -34,12 +34,22 @@ import {
   markAttachedSessionIdle,
 } from "../../app/services/attach-service.js";
 import { externalUserInputSuppressionManager } from "../../app/managers/external-input-suppression-manager.js";
-import { promptQueue, PROMPT_QUEUE_MAX_SIZE } from "../../app/managers/prompt-queue-manager.js";
 
 /** Module-level references for async callbacks that don't have ctx. */
 let botInstance: Bot<Context> | null = null;
 let chatIdInstance: number | null = null;
 const promptResponseModes = new Map<string, PromptResponseMode>();
+
+/** Last user prompt text, stored for auto-recovery re-send. */
+let lastPromptText: string | null = null;
+
+export function getLastPromptText(): string | null {
+  return lastPromptText;
+}
+
+export function clearLastPromptText(): void {
+  lastPromptText = null;
+}
 
 export type PromptResponseMode = "text_only" | "text_and_tts";
 
@@ -74,7 +84,7 @@ export function consumePromptResponseMode(sessionId: string): PromptResponseMode
   return responseMode;
 }
 
-async function isSessionBusy(sessionId: string, directory: string): Promise<boolean> {
+export async function isSessionBusy(sessionId: string, directory: string): Promise<boolean> {
   try {
     const { data, error } = await opencodeClient.session.status({ directory });
 
@@ -132,152 +142,6 @@ export interface ProcessPromptDeps {
  * @param fileParts - Optional file parts (for photo/document attachments)
  * @returns true if the prompt was dispatched, false if it was blocked/failed early.
  */
-/**
- * Dequeues and dispatches the next queued prompt.
- * Called after a session becomes idle (onSessionIdle, /abort, /detach).
- * Uses the stored botInstance/chatIdInstance for Telegram replies.
- * @returns true if a prompt was dispatched, false if queue empty or preconditions failed.
- */
-export async function drainNextQueuedPrompt(): Promise<boolean> {
-  if (promptQueue.isEmpty) {
-    return false;
-  }
-
-  if (!botInstance || !chatIdInstance) {
-    logger.warn("[Queue] Cannot drain queued prompt: bot context not available");
-    return false;
-  }
-
-  const currentSession = getCurrentSession();
-  if (!currentSession) {
-    logger.warn("[Queue] Cannot drain queued prompt: no current session");
-    return false;
-  }
-
-  // Double-check the session is actually idle before draining
-  const busy = await isSessionBusy(currentSession.id, currentSession.directory);
-  if (busy) {
-    logger.info("[Queue] Session is still busy, skipping drain");
-    return false;
-  }
-
-  const prompt = promptQueue.dequeue();
-  if (!prompt) {
-    return false;
-  }
-
-  const remaining = promptQueue.size;
-  logger.info(`[Queue] Draining queued prompt, ${remaining} remaining in queue`);
-
-  try {
-    const currentAgent = await resolveProjectAgent(getStoredAgent());
-    const storedModel = getStoredModel();
-
-    // Build parts array with text and files
-    const parts: Array<TextPartInput | FilePartInput> = [];
-    const telegramPrefix = config.bot.telegramChannel ? "[Source: Telegram]\n\n" : "";
-    const promptText = prompt.text.trim().length > 0 ? telegramPrefix + prompt.text : "";
-    if (promptText) {
-      parts.push({ type: "text", text: promptText });
-    }
-    parts.push(...prompt.fileParts);
-
-    if (parts.length === 0) {
-      parts.unshift({ type: "text", text: "Continue" });
-    }
-
-    const promptOptions: {
-      sessionID: string;
-      directory: string;
-      parts: Array<TextPartInput | FilePartInput>;
-      model?: { providerID: string; modelID: string };
-      agent?: string;
-      variant?: string;
-    } = {
-      sessionID: currentSession.id,
-      directory: currentSession.directory,
-      parts,
-      agent: currentAgent,
-    };
-
-    if (storedModel.providerID && storedModel.modelID) {
-      promptOptions.model = {
-        providerID: storedModel.providerID,
-        modelID: storedModel.modelID,
-      };
-      if (storedModel.variant) {
-        promptOptions.variant = storedModel.variant;
-      }
-    }
-
-    foregroundSessionState.markBusy(currentSession.id, currentSession.directory);
-    await markAttachedSessionBusy(currentSession.id);
-    assistantRunState.startRun(currentSession.id, {
-      startedAt: Date.now(),
-      configuredAgent: currentAgent,
-      configuredProviderID: storedModel.providerID,
-      configuredModelID: storedModel.modelID,
-    });
-    setPromptResponseMode(currentSession.id, prompt.responseMode);
-
-    if (promptText) {
-      externalUserInputSuppressionManager.register(currentSession.id, promptText);
-    }
-
-    // Notify user that a queued prompt is being processed
-    await botInstance.api
-      .sendMessage(chatIdInstance, t("queue.drained", { remaining: String(remaining) }))
-      .catch(() => {});
-
-    safeBackgroundTask({
-      taskName: "session.promptAsync (drained)",
-      task: () => opencodeClient.session.promptAsync(promptOptions),
-      onSuccess: ({ error }) => {
-        if (error) {
-          foregroundSessionState.markIdle(currentSession.id);
-          void markAttachedSessionIdle(currentSession.id);
-          assistantRunState.clearRun(currentSession.id, "drained_prompt_api_error");
-          clearPromptResponseMode(currentSession.id);
-          logger.error("[Queue] OpenCode API error for drained prompt:", error);
-          void botInstance!.api
-            .sendMessage(
-              chatIdInstance!,
-              t("queue.drain_failed", { remaining: String(promptQueue.size) }),
-            )
-            .catch(() => {});
-          return;
-        }
-        logger.info("[Queue] Drained prompt accepted by OpenCode");
-      },
-      onError: (error) => {
-        foregroundSessionState.markIdle(currentSession.id);
-        void markAttachedSessionIdle(currentSession.id);
-        assistantRunState.clearRun(currentSession.id, "drained_prompt_background_error");
-        clearPromptResponseMode(currentSession.id);
-        logger.error("[Queue] Background error for drained prompt:", error);
-        void botInstance!.api
-          .sendMessage(
-            chatIdInstance!,
-            t("queue.drain_failed", { remaining: String(promptQueue.size) }),
-          )
-          .catch(() => {});
-      },
-    });
-
-    return true;
-  } catch (error) {
-    logger.error("[Queue] Failed to process drained prompt:", error);
-    try {
-      await botInstance.api.sendMessage(
-        chatIdInstance,
-        t("queue.drain_failed", { remaining: String(promptQueue.size) }),
-      );
-    } catch {
-      // Ignore send errors in error handler
-    }
-    return false;
-  }
-}
 
 export async function processUserPrompt(
   ctx: Context,
@@ -374,27 +238,8 @@ export async function processUserPrompt(
     });
   }
 
-  const sessionIsBusy = await isSessionBusy(currentSession.id, currentSession.directory);
-  if (sessionIsBusy) {
-    logger.info(`[Bot] Session ${currentSession.id} is busy, enqueuing prompt`);
-
-    const result = promptQueue.enqueue({
-      chatId: ctx.chat!.id,
-      text,
-      fileParts,
-      responseMode,
-      timestamp: Date.now(),
-    });
-
-    if (result) {
-      await ctx.reply(t("queue.position", { position: String(result.position) }));
-      return true;
-    }
-
-    await ctx.reply(t("queue.full", { maxSize: String(PROMPT_QUEUE_MAX_SIZE) }));
-    return false;
-  }
-
+  // Session is busy — send the prompt anyway. OpenCode handles queuing
+  // internally and delivers it as external user input to the running agent.
   try {
     const currentAgent = await resolveProjectAgent(getStoredAgent());
     const storedModel = getStoredModel();
@@ -408,6 +253,9 @@ export async function processUserPrompt(
     if (promptText) {
       parts.push({ type: "text", text: promptText });
     }
+
+    // Store for auto-recovery re-send (text-only or text+files prompts only)
+    lastPromptText = promptText || null;
 
     // Add file parts
     parts.push(...fileParts);

@@ -12,7 +12,7 @@ export interface PhotoHandlerDeps extends ProcessPromptDeps {
   downloadFile?: (
     api: Context["api"],
     fileId: string,
-  ) => Promise<{ buffer: Buffer; filePath: string }>;
+  ) => Promise<{ buffer: Buffer; filePath: string; localFilePath?: string }>;
   getModelCapabilities?: (
     providerId: string,
     modelId: string,
@@ -53,11 +53,15 @@ export async function handlePhotoMessage(ctx: Context, deps: PhotoHandlerDeps): 
       logger.warn(
         `[Bot] Model ${storedModel.providerID}/${storedModel.modelID} doesn't support image input`,
       );
-      await ctx.reply(t("bot.photo_model_no_image"));
-
-      if (caption.trim().length > 0) {
-        await processPrompt(ctx, caption, deps);
-      }
+      // File is already saved locally — tell the model where to find it
+      const pathNote = downloadedFile.localFilePath
+        ? `Saved to: ${downloadedFile.localFilePath}`
+        : "File was received but could not be saved locally.";
+      const promptWithPath = caption.trim().length > 0
+        ? `--- Photo: photo.jpg ---\n${pathNote}\nThe user sent a photo. Use your tools (read, bash) to read it from the local path if needed.\n--- End of file reference ---\n\nUser's caption: ${caption}`
+        : `--- Photo: photo.jpg ---\n${pathNote}\nThe user sent a photo. Use your tools (read, bash) to read it from the local path if needed.\n--- End of file reference ---`;
+      await ctx.reply(t("bot.file_saved_locally"));
+      await processPrompt(ctx, promptWithPath, deps);
       return;
     }
     const filePart: FilePartInput = {

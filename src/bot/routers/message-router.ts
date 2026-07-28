@@ -191,7 +191,22 @@ export function registerMessageRouter(bot: Bot<Context>, deps: MessageRouterDeps
       return;
     }
 
-    queuePromptForMerging(ctx, text, promptDeps, config.bot.messageMergeWindowMs);
+    // Detect reply to bot message: if user replied to a message from our bot,
+    // include the replied-to message text as context for the OpenCode prompt.
+    let promptText = text;
+    const replyTo = ctx.msg?.reply_to_message;
+    if (replyTo?.from?.id === ctx.me.id) {
+      const repliedContent = (replyTo.text ?? replyTo.caption ?? "").trim();
+      const snippet = repliedContent.slice(0, 200);
+      logger.info(
+        `[Bot] User replied to bot message: msgId=${replyTo.message_id}, snippet="${snippet}"`,
+      );
+      if (repliedContent) {
+        promptText = `[Replied to bot message: "${repliedContent}"]\n\n${text}`;
+      }
+    }
+
+    queuePromptForMerging(ctx, promptText, promptDeps, config.bot.messageMergeWindowMs);
 
     logger.debug(
       `[Bot] message:text handler completed (merge window=${config.bot.messageMergeWindowMs}ms)`,

@@ -4,25 +4,38 @@ import { fileURLToPath } from "url";
 import { Bot, Context, InputFile } from "grammy";
 import { config } from "../../config.js";
 import { t } from "../../i18n/index.js";
-import { summaryAggregator, type ToolInfo } from "../../app/managers/summary-aggregation-manager.js";
+import { summaryAggregator } from "../../app/managers/summary-aggregation-manager.js";
+import type { ToolInfo } from "../../app/managers/summary-aggregator-types.js";
 import { formatCompactToolActivity, formatToolInfo } from "../../app/formatters/summary-formatter.js";
-import { renderSubagentCards } from "../../app/formatters/subagent-formatter.js";
+import {
+  loadSubagentSnapshot,
+  clearSubagentSnapshot,
+  type SubagentSnapshotEntry,
+} from "../../app/managers/subagent-snapshot.js";
 import { ToolMessageBatcher } from "../../app/formatters/tool-message-batcher.js";
 import {
   getCompactOutputMode,
+  getCurrentProject,
   getResponseStreamingMode,
   getSendDiffFileAttachments,
   getShowAssistantRunFooter,
   getShowThinkingContent,
   type ResponseStreamingMode,
 } from "../../app/stores/settings-store.js";
-import { getCurrentSession } from "../../app/services/session-service.js";
+import { getCurrentSession, setCurrentSession } from "../../app/services/session-service.js";
 import { ingestSessionInfoForCache } from "../../app/services/session-cache-service.js";
 import { logger } from "../../utils/logger.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
+import { abortCurrentSessionHeadless } from "../commands/abort-command.js";
+import { executeIdChange } from "../commands/id-command.js";
 import { pinnedMessageManager } from "../pinned/pinned-message-manager.js";
 import { keyboardManager } from "../keyboards/keyboard-manager.js";
-import { clearPromptResponseMode } from "../handlers/prompt.js";
+import {
+  clearPromptResponseMode,
+  getLastPromptText,
+  clearLastPromptText,
+  isSessionBusy,
+} from "../handlers/prompt.js";
 import {
   reconcileBusyState,
   setPromptResponseModeClearerForReconciliation,
@@ -73,13 +86,16 @@ import { questionManager } from "../../app/managers/question-manager.js";
 import { showCurrentQuestion } from "../menus/question-menu.js";
 import { showPermissionRequest } from "../menus/permission-menu.js";
 import { clearAllInteractionState } from "../../app/managers/interaction-manager.js";
+import { getStoredAgent, resolveProjectAgent } from "../../app/services/agent-selection-service.js";
+import { getStoredModel } from "../../app/services/model-selection-service.js";
 import { stopEventListening, subscribeToEvents } from "../../opencode/events.js";
+import { opencodeClient } from "../../opencode/client.js";
 
 const TELEGRAM_DOCUMENT_CAPTION_MAX_LENGTH = 1024;
 const RESPONSE_STREAM_THROTTLE_MS = config.bot.responseStreamThrottleMs;
 const RESPONSE_STREAM_TEXT_LIMIT = 3800;
 const SESSION_RETRY_PREFIX = "🔁";
-const SUBAGENT_STREAM_PREFIX = "🧩";
+const NOTIFICATION_PREFIX = "📋";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const TEMP_DIR = path.join(__dirname, "..", "..", ".tmp");
@@ -119,6 +135,10 @@ class EventSubscriptionService implements BotEventSubscriptionService {
   private readonly toolMessageBatcher: ToolMessageBatcher;
   private readonly compactProgressStreamer: CompactProgressStreamer;
   private readonly todoPinnedStreamer: TodoPinnedStreamer;
+  private readonly lastSubagentStatuses = new Map<string, string>();
+  /** Guards against duplicate summaryAggregator.on() registrations across
+   *  concurrent ensureEventSubscription calls (race on startup). */
+  private handlersRegistered = false;
 
   constructor() {
     this.toolMessageBatcher = new ToolMessageBatcher({
@@ -389,10 +409,12 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     this.toolMessageBatcher.clearAll(reason);
     this.compactProgressStreamer.clearAll(reason);
     this.todoPinnedStreamer.clearAll(reason);
+    this.lastSubagentStatuses.clear();
     this.compactProgressFinalizationTasks.clear();
     this.thinkingStreamingPayloads.clear();
     this.sessionCompletionTasks.clear();
     assistantRunState.clearAll(reason);
+    this.handlersRegistered = false;
   }
 
   cleanup(reason: string): void {
@@ -400,6 +422,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     summaryAggregator.clear();
     this.clearRuntimeState(reason);
     this.setTelegramContext(null, null);
+    this.handlersRegistered = false;
   }
 
   ensureEventSubscription = async (directory: string): Promise<void> => {
@@ -416,62 +439,65 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       backgroundSessionTracker.clear();
     }
 
-    summaryAggregator.setOnCleared(() => {
-      this.toolMessageBatcher.clearAll("summary_aggregator_clear");
-      this.toolCallStreamer.clearAll("summary_aggregator_clear");
-      this.clearAllResponseStreams("summary_aggregator_clear");
-      this.compactProgressStreamer.clearAll("summary_aggregator_clear");
-      this.todoPinnedStreamer.clearAll("summary_aggregator_clear");
-      this.compactProgressFinalizationTasks.clear();
-      this.thinkingStreamingPayloads.clear();
-    });
+    if (!this.handlersRegistered) {
+      this.handlersRegistered = true;
 
-    summaryAggregator.setOnPartial((sessionId, messageId, messageText) => {
-      if (!this.botInstance || !this.chatIdInstance) {
-        return;
-      }
+      summaryAggregator.on("cleared", () => {
+        this.toolMessageBatcher.clearAll("summary_aggregator_clear");
+        this.toolCallStreamer.clearAll("summary_aggregator_clear");
+        this.clearAllResponseStreams("summary_aggregator_clear");
+        this.compactProgressStreamer.clearAll("summary_aggregator_clear");
+        this.todoPinnedStreamer.clearAll("summary_aggregator_clear");
+        this.compactProgressFinalizationTasks.clear();
+        this.thinkingStreamingPayloads.clear();
+      });
 
-      const currentSession = getCurrentSession();
-      if (!currentSession || currentSession.id !== sessionId) {
-        return;
-      }
+      summaryAggregator.on("partial", (sessionId, messageId, messageText) => {
+        if (!this.botInstance || !this.chatIdInstance) {
+          return;
+        }
 
-      if (isCompactProgressMode()) {
-        void this.finalizeCompactProgress(sessionId)
-          .then(() => {
-            const activeSession = getCurrentSession();
-            if (!activeSession || activeSession.id !== sessionId) {
-              return;
-            }
+        const currentSession = getCurrentSession();
+        if (!currentSession || currentSession.id !== sessionId) {
+          return;
+        }
 
-            const preparedStreamPayload = this.prepareStreamingPayload(messageText);
-            if (!preparedStreamPayload) {
-              return;
-            }
+        if (isCompactProgressMode()) {
+          void this.finalizeCompactProgress(sessionId)
+            .then(() => {
+              const activeSession = getCurrentSession();
+              if (!activeSession || activeSession.id !== sessionId) {
+                return;
+              }
 
-            preparedStreamPayload.sendOptions = { disable_notification: true };
-            preparedStreamPayload.editOptions = undefined;
+              const preparedStreamPayload = this.prepareStreamingPayload(messageText);
+              if (!preparedStreamPayload) {
+                return;
+              }
 
-            this.enqueueAssistantResponse(sessionId, messageId, preparedStreamPayload);
-          })
-          .catch((error) => {
-            logger.error("[Bot] Failed to finalize compact progress before assistant stream", error);
-          });
-        return;
-      }
+              preparedStreamPayload.sendOptions = { disable_notification: true };
+              preparedStreamPayload.editOptions = undefined;
 
-      const preparedStreamPayload = this.prepareStreamingPayload(messageText);
-      if (!preparedStreamPayload) {
-        return;
-      }
+              this.enqueueAssistantResponse(sessionId, messageId, preparedStreamPayload);
+            })
+            .catch((error) => {
+              logger.error("[Bot] Failed to finalize compact progress before assistant stream", error);
+            });
+          return;
+        }
 
-      preparedStreamPayload.sendOptions = { disable_notification: true };
-      preparedStreamPayload.editOptions = undefined;
+        const preparedStreamPayload = this.prepareStreamingPayload(messageText);
+        if (!preparedStreamPayload) {
+          return;
+        }
 
-      this.enqueueAssistantResponse(sessionId, messageId, preparedStreamPayload);
-    });
+        preparedStreamPayload.sendOptions = { disable_notification: true };
+        preparedStreamPayload.editOptions = undefined;
 
-    summaryAggregator.setOnComplete((sessionId, messageId, messageText, completionInfo) => {
+        this.enqueueAssistantResponse(sessionId, messageId, preparedStreamPayload);
+      });
+
+      summaryAggregator.on("complete", (sessionId, messageId, messageText, completionInfo) => {
       void this.enqueueSessionCompletionTask(sessionId, async () => {
         if (!this.botInstance || !this.chatIdInstance) {
           logger.error("Bot or chat ID not available for sending message");
@@ -573,29 +599,11 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       });
     });
 
-    summaryAggregator.setOnExternalUserInput(async (sessionId, _messageId, messageText) => {
-      void this.enqueueSessionCompletionTask(sessionId, async () => {
-        if (!this.botInstance || !this.chatIdInstance) {
-          return;
-        }
+    // External user input notifications are disabled — no Telegram message sent for
+    // text typed in another OpenCode client. The aggregator still tracks it internally.
+    summaryAggregator.on("externalUserInput", async () => {});
 
-        try {
-          await deliverExternalUserInputNotification({
-            api: this.botInstance.api,
-            chatId: this.chatIdInstance,
-            currentSessionId: getCurrentSession()?.id ?? null,
-            sessionId,
-            text: messageText,
-            consumeSuppressedInput: (incomingSessionId, incomingText) =>
-              externalUserInputSuppressionManager.consume(incomingSessionId, incomingText),
-          });
-        } catch (err) {
-          logger.error("[Bot] Failed to deliver external user input to Telegram:", err);
-        }
-      });
-    });
-
-    summaryAggregator.setOnRootToolUpdate((toolInfo) => {
+    summaryAggregator.on("rootToolUpdate", (toolInfo) => {
       if (!isCompactProgressMode()) {
         return;
       }
@@ -615,7 +623,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.setOnTool(async (toolInfo) => {
+    summaryAggregator.on("tool", async (toolInfo) => {
       if (!this.botInstance || !this.chatIdInstance) {
         logger.error("Bot or chat ID not available for sending tool notification");
         return;
@@ -666,12 +674,8 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.setOnSubagent(async (sessionId, subagents) => {
+    summaryAggregator.on("subagent", async (sessionId, subagents) => {
       if (!this.botInstance || !this.chatIdInstance) {
-        return;
-      }
-
-      if (isCompactProgressMode()) {
         return;
       }
 
@@ -680,24 +684,79 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         return;
       }
 
-      try {
-        const renderedCards = await renderSubagentCards(subagents);
-        if (!renderedCards) {
-          return;
+      // Compute stats for all subagents
+      const running = subagents.filter(
+        (s) => s.status === "running" || s.status === "pending",
+      ).length;
+      const completed = subagents.filter((s) => s.status === "completed").length;
+      const error = subagents.filter((s) => s.status === "error").length;
+
+      // 1. Always update pinned message with full subagent info
+      if (pinnedMessageManager.isInitialized()) {
+        pinnedMessageManager.updateSubagentStats(subagents);
+      }
+
+      // 2. Always update compact progress agent count
+      this.compactProgressStreamer.updateAgentCount(sessionId, running, completed, error);
+
+      // 3. Detect newly completed/errored subagents for notifications
+      const newlyCompleted: string[] = [];
+      const newlyErrored: Array<{ description: string; error: string }> = [];
+
+      for (const subagent of subagents) {
+        const prevStatus = this.lastSubagentStatuses.get(subagent.cardId);
+        if (subagent.status === "completed" && prevStatus !== "completed" && prevStatus !== "error") {
+          newlyCompleted.push(subagent.description || subagent.prompt);
+        } else if (
+          subagent.status === "error" &&
+          prevStatus !== "completed" &&
+          prevStatus !== "error"
+        ) {
+          newlyErrored.push({
+            description: subagent.description || subagent.prompt,
+            error: subagent.terminalMessage || t("subagent.failed"),
+          });
+        }
+        this.lastSubagentStatuses.set(subagent.cardId, subagent.status);
+      }
+
+      // 4. Compact mode: update activity line with agent prefix and notify completions inline
+      if (isCompactProgressMode()) {
+        if (newlyCompleted.length > 0 || newlyErrored.length > 0) {
+          this.compactProgressStreamer.updateAgentActivity(sessionId);
         }
 
+        // Clean up terminal statuses from tracking after they've been shown
+        for (const subagent of subagents) {
+          if (subagent.status === "completed" || subagent.status === "error") {
+            this.lastSubagentStatuses.delete(subagent.cardId);
+          }
+        }
+        return;
+      }
+
+      // 5. Normal mode: send terminal notifications via toolCallStreamer
+      if (newlyCompleted.length > 0 || newlyErrored.length > 0) {
+        const notificationLines: string[] = [];
+        for (const desc of newlyCompleted) {
+          notificationLines.push(t("subagent.notification.completed", { description: desc }));
+        }
+        for (const item of newlyErrored) {
+          notificationLines.push(
+            t("subagent.notification.error", { description: item.description, error: item.error }),
+          );
+        }
         this.toolCallStreamer.replaceByPrefix(
           sessionId,
-          SUBAGENT_STREAM_PREFIX,
-          renderedCards,
+          NOTIFICATION_PREFIX,
+          notificationLines.join("\n"),
           "subagent",
         );
-      } catch (err) {
-        logger.error("Failed to render subagent activity for Telegram:", err);
       }
+
     });
 
-    summaryAggregator.setOnToolFile(async (fileInfo) => {
+    summaryAggregator.on("toolFile", async (fileInfo) => {
       if (!this.botInstance || !this.chatIdInstance) {
         logger.error("Bot or chat ID not available for sending file");
         return;
@@ -731,7 +790,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.setOnQuestion(async (questions, requestID, sessionId) => {
+    summaryAggregator.on("question", async (questions, requestID, sessionId) => {
       if (!this.botInstance || !this.chatIdInstance) {
         logger.error("Bot or chat ID not available for showing questions");
         return;
@@ -767,7 +826,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       await showCurrentQuestion(this.botInstance.api, this.chatIdInstance);
     });
 
-    summaryAggregator.setOnQuestionError(async () => {
+    summaryAggregator.on("questionError", async () => {
       logger.info("[Bot] Question tool failed, clearing active poll and deleting messages");
 
       const messageIds = questionManager.getMessageIds();
@@ -782,7 +841,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       clearAllInteractionState("question_error");
     });
 
-    summaryAggregator.setOnPermission(async (request) => {
+    summaryAggregator.on("permission", async (request) => {
       if (!this.botInstance || !this.chatIdInstance) {
         logger.error("Bot or chat ID not available for showing permission request");
         return;
@@ -810,7 +869,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       await showPermissionRequest(this.botInstance.api, this.chatIdInstance, request);
     });
 
-    summaryAggregator.setOnThinking(async (update) => {
+    summaryAggregator.on("thinking", async (update) => {
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -869,7 +928,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.setOnThinkingFinished((sessionId, messageId) => {
+    summaryAggregator.on("thinkingFinished", (sessionId, messageId) => {
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -885,7 +944,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       });
     });
 
-    summaryAggregator.setOnTokens(async (tokens, isCompleted) => {
+    summaryAggregator.on("tokens", async (tokens, isCompleted) => {
       if (!pinnedMessageManager.isInitialized()) {
         return;
       }
@@ -916,7 +975,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.setOnCost(async (cost) => {
+    summaryAggregator.on("cost", async (cost) => {
       if (!pinnedMessageManager.isInitialized()) {
         return;
       }
@@ -929,7 +988,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.setOnSessionCompacted(async (sessionId, directory) => {
+    summaryAggregator.on("sessionCompacted", async (sessionId, directory) => {
       if (!pinnedMessageManager.isInitialized()) {
         return;
       }
@@ -942,7 +1001,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.setOnSessionIdle(async (sessionId) => {
+    summaryAggregator.on("sessionIdle", async (sessionId) => {
       await markAttachedSessionIdle(sessionId);
       await this.sessionCompletionTasks.get(sessionId)?.catch(() => undefined);
 
@@ -996,7 +1055,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.setOnSessionError(async (sessionId, message) => {
+    summaryAggregator.on("sessionError", async (sessionId, message) => {
       await markAttachedSessionIdle(sessionId);
       if (!this.botInstance || !this.chatIdInstance) {
         clearPromptResponseMode(sessionId);
@@ -1038,6 +1097,63 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         return;
       }
 
+      // Detect free/exceeded usage limits — show a specific message
+      const isFreeLimitError =
+        /free usage|limit exceeded|subscribe to go/i.test(normalizedMessage);
+      if (isFreeLimitError) {
+        await this.botInstance.api
+          .sendMessage(this.chatIdInstance, t("bot.free_limit_exceeded"))
+          .catch((err) => {
+            logger.error("[Bot] Failed to send free limit message:", err);
+          });
+
+        // Auto-recovery: run ID command after limit error
+        this.scheduleAutoRecovery("session_error");
+
+        foregroundSessionState.markIdle(sessionId);
+        await scheduledTaskRuntime.flushDeferredDeliveries();
+        return;
+      }
+
+      // Detect model-level limits (rate limits, quota, context length) — show an actionable message
+      const isModelLimitError =
+        /\b(rate\s*limit|rate_limit|too many requests|quota\s*(exceeded|reached)|insufficient_quota|context_length|context length exceeded|max_tokens|token limit|model (overloaded|unavailable|not found|busy)|insufficient.*quota)\b/i.test(
+          normalizedMessage,
+        );
+      if (isModelLimitError) {
+        await this.botInstance.api
+          .sendMessage(this.chatIdInstance, t("bot.model_limit_error"))
+          .catch((err) => {
+            logger.error("[Bot] Failed to send model limit message:", err);
+          });
+        foregroundSessionState.markIdle(sessionId);
+        await scheduledTaskRuntime.flushDeferredDeliveries();
+        return;
+      }
+
+      // Detect streaming failures from the LLM provider — recoverable by restart
+      const isStreamingFailed =
+        /\bstreaming\s+response\s+failed\b/i.test(normalizedMessage);
+      if (isStreamingFailed) {
+        const truncatedMessage =
+          normalizedMessage.length > 3500
+            ? `${normalizedMessage.slice(0, 3497)}...`
+            : normalizedMessage;
+
+        await this.botInstance.api
+          .sendMessage(this.chatIdInstance, t("bot.session_error", { message: truncatedMessage }))
+          .catch((err) => {
+            logger.error("[Bot] Failed to send session.error message:", err);
+          });
+
+        // Auto-recovery: run ID command after streaming failure
+        this.scheduleAutoRecovery("session_error");
+
+        foregroundSessionState.markIdle(sessionId);
+        await scheduledTaskRuntime.flushDeferredDeliveries();
+        return;
+      }
+
       const truncatedMessage =
         normalizedMessage.length > 3500
           ? `${normalizedMessage.slice(0, 3497)}...`
@@ -1053,7 +1169,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       await scheduledTaskRuntime.flushDeferredDeliveries();
     });
 
-    summaryAggregator.setOnSessionRetry(async ({ sessionId, message }) => {
+    summaryAggregator.on("sessionRetry", async ({ sessionId, message }) => {
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -1063,12 +1179,59 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         return;
       }
 
+      const normalizedMessage = message.trim() || t("common.unknown_error");
+
       if (isCompactProgressMode()) {
         this.compactProgressStreamer.updateActivity(sessionId, t("progress.compact.retrying"));
+
+        // Check for free/exceeded limits and notify additionally.
+        const isFreeLimit =
+          /free usage|limit exceeded|subscribe to go/i.test(normalizedMessage);
+        if (isFreeLimit) {
+          await this.botInstance.api
+            .sendMessage(this.chatIdInstance, t("bot.free_limit_exceeded"))
+            .catch((err) => {
+              logger.error("[Bot] Failed to send free limit message during retry:", err);
+            });
+          this.scheduleAutoRecovery("retry_compact");
+          return;
+        }
+
+        const isModelLimit =
+          /\b(rate\s*limit|rate_limit|too many requests|quota\s*(exceeded|reached)|insufficient_quota|context_length|context length exceeded|max_tokens|token limit|model (overloaded|unavailable|not found|busy)|insufficient.*quota)\b/i.test(
+            normalizedMessage,
+          );
+        if (isModelLimit) {
+          await this.botInstance.api
+            .sendMessage(this.chatIdInstance, t("bot.model_limit_error"))
+            .catch((err) => {
+              logger.error("[Bot] Failed to send model limit message during retry:", err);
+            });
+          return;
+        }
+
         return;
       }
 
-      const normalizedMessage = message.trim() || t("common.unknown_error");
+      // Check for free/exceeded limits first (most restrictive).
+      const isFreeLimit =
+        /free usage|limit exceeded|subscribe to go/i.test(normalizedMessage);
+      if (isFreeLimit) {
+        this.toolCallStreamer.replaceByPrefix(sessionId, SESSION_RETRY_PREFIX, t("bot.free_limit_exceeded"));
+        this.scheduleAutoRecovery("retry");
+        return;
+      }
+
+      // If the retry is caused by a model limit, show the specific message instead.
+      const isModelLimit =
+        /\b(rate\s*limit|rate_limit|too many requests|quota\s*(exceeded|reached)|insufficient_quota|context_length|context length exceeded|max_tokens|token limit|model (overloaded|unavailable|not found|busy)|insufficient.*quota)\b/i.test(
+          normalizedMessage,
+        );
+      if (isModelLimit) {
+        this.toolCallStreamer.replaceByPrefix(sessionId, SESSION_RETRY_PREFIX, t("bot.model_limit_error"));
+        return;
+      }
+
       const truncatedMessage =
         normalizedMessage.length > 3500
           ? `${normalizedMessage.slice(0, 3497)}...`
@@ -1078,7 +1241,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       this.toolCallStreamer.replaceByPrefix(sessionId, SESSION_RETRY_PREFIX, retryMessage);
     });
 
-    summaryAggregator.setOnSessionDiff(async (sessionId, diffs) => {
+    summaryAggregator.on("sessionDiff", async (sessionId, diffs) => {
       if (isCompactProgressMode()) {
         for (const diff of diffs) {
           this.compactProgressStreamer.addFileChange(sessionId, diff.file);
@@ -1096,7 +1259,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.setOnFileChange((change) => {
+    summaryAggregator.on("fileChange", (change) => {
       if (isCompactProgressMode()) {
         const currentSession = getCurrentSession();
         if (currentSession) {
@@ -1118,6 +1281,8 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         logger.error("[Bot] Error updating keyboard context:", err);
       }
     });
+
+    } // if (!this.handlersRegistered)
 
     logger.info(`[Bot] Subscribing to OpenCode events for project: ${directory}`);
     subscribeToEvents(directory, (event) => {
@@ -1155,6 +1320,86 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       summaryAggregator.processEvent(event);
     }).catch((err) => {
       logger.error("Failed to subscribe to events:", err);
+    });
+
+    // Crash recovery: if the session is busy and we have a subagent snapshot,
+    // the bot likely restarted while subagents were running.
+    safeBackgroundTask({
+      taskName: "crashRecovery",
+      task: async () => {
+        if (!pinnedMessageManager.isInitialized()) return;
+
+        const currentSession = getCurrentSession();
+        if (!currentSession) return;
+
+        // Check if session is still busy via API
+        const busy = await isSessionBusy(currentSession.id, currentSession.directory);
+        if (!busy) {
+          await clearSubagentSnapshot();
+          return;
+        }
+
+        // Session is busy but we've just restarted — load snapshot
+        const snapshot = await loadSubagentSnapshot();
+        if (!snapshot || snapshot.sessionId !== currentSession.id) {
+          return;
+        }
+
+        // Mark all as interrupted
+        const interrupted: SubagentSnapshotEntry[] = snapshot.subagents.map((s) => ({
+          ...s,
+          status: "error",
+          terminalMessage:
+            s.terminalMessage || "⚠️ Bot was restarted — agent interrupted",
+          updatedAt: Date.now(),
+        }));
+
+        pinnedMessageManager.injectCrashSubagents(interrupted);
+        await clearSubagentSnapshot();
+
+        logger.warn(
+          `[CrashRecovery] Injected ${interrupted.length} interrupted subagents for session ${currentSession.id}`,
+        );
+      },
+    });
+
+    // Subagent recovery: re-discover live child sessions from the API.
+    // This handles the case where the bot restarted but subagents are still
+    // running (or completed) — without waiting for new SSE events.
+    safeBackgroundTask({
+      taskName: "subagentRecovery",
+      task: async () => {
+        if (!pinnedMessageManager.isInitialized()) return;
+
+        const currentSession = getCurrentSession();
+        if (!currentSession) return;
+
+        logger.info(
+          `[SubagentRecovery] Re-discovering child sessions for ${currentSession.id}...`,
+        );
+
+        const { data: children, error } = await opencodeClient.session.children({
+          sessionID: currentSession.id,
+          directory: currentSession.directory,
+        });
+
+        if (error || !children || children.length === 0) {
+          if (error) {
+            logger.warn("[SubagentRecovery] Failed to fetch children:", error);
+          } else {
+            logger.debug("[SubagentRecovery] No child sessions found");
+          }
+          return;
+        }
+
+        logger.info(
+          `[SubagentRecovery] Found ${children.length} child session(s), recovering...`,
+        );
+
+        summaryAggregator.recoverChildSessions(
+          children.map((c) => ({ id: c.id, title: c.title })),
+        );
+      },
     });
   };
 
@@ -1538,6 +1783,164 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         return true;
       default:
         return false;
+    }
+  }
+
+  /**
+   * Fire-and-forget auto-recovery when free limit is exceeded:
+   *   - retry context: abort current session + run ID change
+   *   - error context: run ID change only (session already stopped)
+   * After ID change, silently re-sends the last user prompt with the stored
+   * agent/model to avoid any "new chat" UI.
+   */
+  private scheduleAutoRecovery(context: "retry_compact" | "retry" | "session_error"): void {
+    const sendMessage = async (text: string) => {
+      if (!this.botInstance || !this.chatIdInstance) return;
+      await this.botInstance.api.sendMessage(this.chatIdInstance, text).catch((err) => {
+        logger.error("[AutoRecovery] Failed to send message:", err);
+      });
+    };
+
+    safeBackgroundTask({
+      taskName: `auto_recovery_${context}`,
+      task: async () => {
+        if (context === "retry" || context === "retry_compact") {
+          logger.info("[AutoRecovery] Aborting current session before ID change...");
+          await abortCurrentSessionHeadless();
+        }
+
+        logger.info("[AutoRecovery] Running ID change...");
+        await executeIdChange(sendMessage);
+
+        // Silently re-send the last user prompt (no UI, no new-chat flow)
+        const promptText = getLastPromptText();
+        if (promptText) {
+          clearLastPromptText();
+          await this.resendPromptAfterRecovery(promptText);
+        }
+      },
+      onError: (err) => {
+        logger.error("[AutoRecovery] Auto-recovery failed:", err);
+      },
+    });
+  }
+
+  /**
+   * Silently re-send the stored prompt after auto-recovery.
+   * Creates a new session, sets up event tracking, and sends the prompt
+   * with the stored agent/model to avoid "subagent" errors.
+   * No user-facing messages — no new-chat UI.
+   */
+  private async resendPromptAfterRecovery(promptText: string): Promise<void> {
+    try {
+      const currentProject = getCurrentProject();
+      if (!currentProject) {
+        logger.warn("[AutoRecovery] No current project — cannot resend prompt");
+        return;
+      }
+
+      // Try to reuse the existing session (the one that was aborted, still in settings)
+      let sessionId: string;
+      let sessionTitle: string;
+      let reusedSession = false;
+      const existingSession = getCurrentSession();
+
+      if (existingSession && existingSession.directory === currentProject.worktree) {
+        sessionId = existingSession.id;
+        sessionTitle = existingSession.title;
+        reusedSession = true;
+        logger.info(
+          `[AutoRecovery] Reusing existing session: id=${sessionId}, title="${sessionTitle}"`,
+        );
+      } else {
+        // No existing session — create a new one
+        const { data: session, error } = await opencodeClient.session.create({
+          directory: currentProject.worktree,
+        });
+
+        if (error || !session) {
+          logger.error("[AutoRecovery] Failed to create session for retry:", error);
+          return;
+        }
+
+        sessionId = session.id;
+        sessionTitle = session.title;
+        setCurrentSession({ id: sessionId, title: sessionTitle, directory: currentProject.worktree });
+        await ingestSessionInfoForCache(session);
+      }
+
+      // Minimal background setup — no pinned message, no keyboard, no new-chat UI
+      await this.ensureEventSubscription(currentProject.worktree);
+      summaryAggregator.setSession(sessionId);
+      if (this.botInstance && this.chatIdInstance) {
+        summaryAggregator.setBotAndChatId(this.botInstance, this.chatIdInstance);
+      }
+
+      // Use stored agent (resolved) and model to avoid "build is a subagent" error
+      const currentAgent = await resolveProjectAgent(getStoredAgent());
+      const storedModel = getStoredModel();
+
+      const promptOptions: {
+        sessionID: string;
+        directory: string;
+        parts: Array<{ type: "text"; text: string }>;
+        agent?: string;
+        model?: { providerID: string; modelID: string };
+        variant?: string;
+      } = {
+        sessionID: sessionId,
+        directory: currentProject.worktree,
+        parts: [{ type: "text", text: promptText }],
+        agent: currentAgent,
+      };
+
+      if (storedModel.providerID && storedModel.modelID) {
+        promptOptions.model = {
+          providerID: storedModel.providerID,
+          modelID: storedModel.modelID,
+        };
+        if (storedModel.variant) {
+          promptOptions.variant = storedModel.variant;
+        }
+      }
+
+      const { error: promptError } = await opencodeClient.session.promptAsync(promptOptions);
+
+      if (promptError) {
+        logger.error("[AutoRecovery] Failed to send retry prompt:", promptError);
+
+        // If the session was reused but doesn't exist on the server (e.g. after restart),
+        // create a new session and retry once
+        if (reusedSession) {
+          logger.info("[AutoRecovery] Session not found on server, creating a new one...");
+          const { data: fallbackSession, error: fallbackError } = await opencodeClient.session.create({
+            directory: currentProject.worktree,
+          });
+
+          if (fallbackError || !fallbackSession) {
+            logger.error("[AutoRecovery] Failed to create fallback session:", fallbackError);
+            return;
+          }
+
+          sessionId = fallbackSession.id;
+          sessionTitle = fallbackSession.title;
+          setCurrentSession({ id: sessionId, title: sessionTitle, directory: currentProject.worktree });
+          await ingestSessionInfoForCache(fallbackSession);
+          summaryAggregator.setSession(sessionId);
+
+          promptOptions.sessionID = sessionId;
+          const { error: retryError } = await opencodeClient.session.promptAsync(promptOptions);
+          if (retryError) {
+            logger.error("[AutoRecovery] Fallback retry also failed:", retryError);
+          } else {
+            logger.info("[AutoRecovery] Fallback retry sent to new session");
+          }
+        }
+      } else {
+        logger.info("[AutoRecovery] Retry prompt sent successfully");
+      }
+    } catch (err) {
+      logger.error("[AutoRecovery] Error during prompt retry:", err);
     }
   }
 }
