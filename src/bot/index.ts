@@ -7,6 +7,7 @@ import {
   configureAttachPresentation,
   restoreAttachedCurrentSession,
 } from "../app/services/attach-service.js";
+import { abortCurrentSessionHeadless } from "../bot/commands/abort-command.js";
 import { opencodeReadyLifecycle } from "../opencode/ready-lifecycle.js";
 import { logger } from "../utils/logger.js";
 import { safeBackgroundTask } from "../utils/safe-background-task.js";
@@ -50,6 +51,7 @@ export function createBot(): Bot<Context> {
 
   unsubscribeReadyRestore?.();
   unsubscribeReadyRestore = opencodeReadyLifecycle.onReady(async (reason) => {
+    await abortCurrentSessionHeadless();
     const restored = await restoreAttachedCurrentSession({
       bot,
       chatId: config.telegram.allowedUserId,

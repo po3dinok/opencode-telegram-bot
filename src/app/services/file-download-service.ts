@@ -15,6 +15,8 @@ export interface DownloadedFile {
   buffer: Buffer;
   filePath: string;
   mimeType?: string;
+  /** Absolute path where the file was saved locally, or undefined if save failed. */
+  localFilePath?: string;
 }
 
 function telegramFileUrlBase(): string {
@@ -25,7 +27,11 @@ function telegramFileUrlBase(): string {
   return `${apiRoot}/file/bot`;
 }
 
-function saveLocalCopy(buffer: Buffer, telegramFilePath: string): void {
+/**
+ * Save a local copy of a downloaded file to the _incoming/ directory.
+ * Returns the absolute path to the saved file, or undefined on failure.
+ */
+function saveLocalCopy(buffer: Buffer, telegramFilePath: string): string | undefined {
   try {
     if (!fs.existsSync(INCOMING_DIR)) {
       fs.mkdirSync(INCOMING_DIR, { recursive: true });
@@ -35,8 +41,10 @@ function saveLocalCopy(buffer: Buffer, telegramFilePath: string): void {
     const destPath = path.join(INCOMING_DIR, destName);
     fs.writeFileSync(destPath, buffer);
     logger.info(`[FileDownload] Saved local copy: ${destPath}`);
+    return destPath;
   } catch (err) {
     logger.warn(`[FileDownload] Failed to save local copy: ${(err as Error).message}`);
+    return undefined;
   }
 }
 
@@ -88,11 +96,12 @@ export async function downloadTelegramFile(api: Api, fileId: string): Promise<Do
 
   logger.debug(`[FileDownload] Downloaded ${buffer.length} bytes`);
 
-  saveLocalCopy(buffer, file.file_path);
+  const localFilePath = saveLocalCopy(buffer, file.file_path);
 
   return {
     buffer,
     filePath: file.file_path,
+    localFilePath,
   };
 }
 

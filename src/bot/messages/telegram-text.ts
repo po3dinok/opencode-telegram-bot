@@ -1,5 +1,6 @@
 import type { Api, RawApi } from "grammy";
 import { logger } from "../../utils/logger.js";
+import { withTelegramRateLimitRetry } from "../../utils/telegram-rate-limit-retry.js";
 import {
   editMessageWithMarkdownFallback,
   sendMessageWithMarkdownFallback,
@@ -125,7 +126,9 @@ export async function sendRenderedBotPart({
   });
 
   if (!part.entities?.length) {
-    const sentMessage = await api.sendMessage(chatId, part.text, rawOptions);
+    const sentMessage = await withTelegramRateLimitRetry(() =>
+      api.sendMessage(chatId, part.text, rawOptions),
+    );
     return {
       messageId: sentMessage.message_id,
       deliveredSignature: getTelegramRenderedPartSignature({ text: part.text }),
@@ -133,10 +136,12 @@ export async function sendRenderedBotPart({
   }
 
   try {
-    const sentMessage = await api.sendMessage(chatId, part.text, {
-      ...(rawOptions || {}),
-      entities: part.entities,
-    });
+    const sentMessage = await withTelegramRateLimitRetry(() =>
+      api.sendMessage(chatId, part.text, {
+        ...(rawOptions || {}),
+        entities: part.entities,
+      }),
+    );
 
     return {
       messageId: sentMessage.message_id,
@@ -147,7 +152,9 @@ export async function sendRenderedBotPart({
       "[Bot] Entity payload send failed, retrying assistant message part in raw mode",
       error,
     );
-    const sentMessage = await api.sendMessage(chatId, part.fallbackText, rawOptions);
+    const sentMessage = await withTelegramRateLimitRetry(() =>
+      api.sendMessage(chatId, part.fallbackText, rawOptions),
+    );
     logger.debug("[Bot] Assistant message part sent in raw fallback mode", {
       fallbackTextLength: part.fallbackText.length,
     });
@@ -176,24 +183,30 @@ export async function editRenderedBotPart({
   });
 
   if (!part.entities?.length) {
-    await api.editMessageText(chatId, messageId, part.text, rawOptions);
+    await withTelegramRateLimitRetry(() =>
+      api.editMessageText(chatId, messageId, part.text, rawOptions),
+    );
     return {
       deliveredSignature: getTelegramRenderedPartSignature({ text: part.text }),
     };
   }
 
   try {
-    await api.editMessageText(chatId, messageId, part.text, {
-      ...(rawOptions || {}),
-      entities: part.entities,
-    });
+    await withTelegramRateLimitRetry(() =>
+      api.editMessageText(chatId, messageId, part.text, {
+        ...(rawOptions || {}),
+        entities: part.entities,
+      }),
+    );
 
     return {
       deliveredSignature: getTelegramRenderedPartSignature(part),
     };
   } catch (error) {
     logger.warn("[Bot] Entity payload edit failed, retrying assistant edit part in raw mode", error);
-    await api.editMessageText(chatId, messageId, part.fallbackText, rawOptions);
+    await withTelegramRateLimitRetry(() =>
+      api.editMessageText(chatId, messageId, part.fallbackText, rawOptions),
+    );
     logger.debug("[Bot] Assistant edit part applied in raw fallback mode", {
       messageId,
       fallbackTextLength: part.fallbackText.length,
@@ -267,7 +280,9 @@ export async function completeDraftPart({
   });
 
   if (!part.entities?.length) {
-    const sentMessage = await api.sendMessage(chatId, part.text, rawOptions);
+    const sentMessage = await withTelegramRateLimitRetry(() =>
+      api.sendMessage(chatId, part.text, rawOptions),
+    );
     return {
       messageId: sentMessage.message_id,
       deliveredSignature: getTelegramRenderedPartSignature({ text: part.text }),
@@ -275,17 +290,21 @@ export async function completeDraftPart({
   }
 
   try {
-    const sentMessage = await api.sendMessage(chatId, part.text, {
-      ...(rawOptions || {}),
-      entities: part.entities,
-    });
+    const sentMessage = await withTelegramRateLimitRetry(() =>
+      api.sendMessage(chatId, part.text, {
+        ...(rawOptions || {}),
+        entities: part.entities,
+      }),
+    );
     return {
       messageId: sentMessage.message_id,
       deliveredSignature: getTelegramRenderedPartSignature(part),
     };
   } catch (error) {
     logger.warn("[Bot] Entity complete failed, retrying with raw fallback", error);
-    const sentMessage = await api.sendMessage(chatId, part.fallbackText, rawOptions);
+    const sentMessage = await withTelegramRateLimitRetry(() =>
+      api.sendMessage(chatId, part.fallbackText, rawOptions),
+    );
     return {
       messageId: sentMessage.message_id,
       deliveredSignature: getTelegramRenderedPartSignature({ text: part.fallbackText }),

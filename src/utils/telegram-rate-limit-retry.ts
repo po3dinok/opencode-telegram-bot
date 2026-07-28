@@ -1,3 +1,45 @@
+// ── Global rate-limit cooldown ──────────────────────────────────────
+// Once a 429 with retry_after is received, all Telegram API calls
+// should respect it and not attempt anything until the cooldown expires.
+// This prevents the bot from hammering the API and extending the ban.
+
+let globalCooldownUntil = 0; // ms timestamp — 0 means no cooldown
+
+/**
+ * Returns true if a global rate-limit cooldown is currently active.
+ * All Telegram API calls should be skipped when this returns true.
+ */
+export function isTelegramRateLimited(): boolean {
+  return Date.now() < globalCooldownUntil;
+}
+
+/**
+ * Returns the remaining cooldown in ms (0 if no cooldown active).
+ */
+export function getTelegramRateLimitCooldownMs(): number {
+  const remaining = globalCooldownUntil - Date.now();
+  return remaining > 0 ? remaining : 0;
+}
+
+/**
+ * Set a global rate-limit cooldown. All Telegram API calls will be
+ * considered rate-limited for `retryAfterMs` milliseconds.
+ * If a longer cooldown is already active, the longer one wins.
+ */
+export function setTelegramRateLimitCooldown(retryAfterMs: number): void {
+  const newUntil = Date.now() + retryAfterMs;
+  if (newUntil > globalCooldownUntil) {
+    globalCooldownUntil = newUntil;
+  }
+}
+
+/**
+ * Clear the global rate-limit cooldown manually (e.g. after reconnect).
+ */
+export function clearTelegramRateLimitCooldown(): void {
+  globalCooldownUntil = 0;
+}
+
 interface RetryAttemptInfo {
   attempt: number;
   retryAfterMs: number;
@@ -190,10 +232,35 @@ export async function withTelegramRateLimitRetry<T>(
   let attempt = 0;
   while (true) {
     try {
+      // Before each attempt (including the first), check the global cooldown.
+      // If we're rate-limited, skip immediately instead of wasting a call.
+      const cooldownMs = getTelegramRateLimitCooldownMs();
+      if (cooldownMs > 0) {
+        if (attempt >= maxRetries) {
+          throw new Error(
+            `Telegram API is rate-limited (cooldown ${cooldownMs}ms remaining), max retries reached`,
+          );
+        }
+        attempt += 1;
+        options?.onRetry?.({
+          attempt,
+          retryAfterMs: cooldownMs,
+          error: new Error(`Global cooldown active: ${cooldownMs}ms remaining`),
+        });
+        await wait(cooldownMs);
+        continue;
+      }
+
       return await operation();
     } catch (error) {
       const info = getRetryDelayMs(error, fallbackDelayMs);
       if (info === null || attempt >= maxRetries) {
+        // If this was a rate-limit error, propagate the cooldown globally
+        // so other concurrent operations also back off.
+        const retryAfterMs = getTelegramRetryAfterMs(error, fallbackDelayMs);
+        if (retryAfterMs !== null) {
+          setTelegramRateLimitCooldown(retryAfterMs);
+        }
         throw error;
       }
 
@@ -209,6 +276,12 @@ export async function withTelegramRateLimitRetry<T>(
         delayMs = withJitter(clamped);
       } else {
         delayMs = info.delayMs;
+      }
+
+      // Set global cooldown on rate-limit errors so other concurrent calls
+      // don't keep hammering the API and extending the ban.
+      if (!info.isNetwork) {
+        setTelegramRateLimitCooldown(delayMs);
       }
 
       options?.onRetry?.({
