@@ -1,3 +1,49 @@
+## Memory Gate Protocol (HARD)
+
+**Правило:** Каждый ответ пользователю начинается с QMD семантического поиска.
+Результат поиска — обязательная часть контекста ответа.
+
+**НЕТ исключений.** QMD выполняется на ЛЮБОЕ сообщение пользователя.
+«Простые команды», уточнения, подтверждения — не исключение.
+
+### HARD BLOCK (нарушение = сбой системы)
+
+**БЕЗ QMD — НЕ ИСПОЛЬЗОВАТЬ ИНСТРУМЕНТЫ. БЕЗ QMD — НЕ ОТВЕЧАТЬ ПОЛЬЗОВАТЕЛЮ.**
+
+### При старте сессии (всегда — молча, без объявлений)
+
+**Перед любыми QMD запросами — загрузить личность:**
+
+```typescript
+Read "C:\Users\Student\Knowledge-Base\Identity\SOUL.md"
+Read "C:\Users\Student\Knowledge-Base\Identity\IDENTITY.md"
+Read "C:\Users\Student\Knowledge-Base\Persona\Владимир.md"
+```
+
+Затем три QMD запроса через MCP ДО любого инструментального действия:
+
+```typescript
+// 1. Что в работе
+qmd_query({ searches: [{ type: "vec", query: "текущая работа статус проекта" }], limit: 3, collections: ["C:\\Users\\Student\\Knowledge-Base"] })
+// 2. Последние изменения
+qmd_query({ searches: [{ type: "vec", query: "последняя активность изменения проект" }], limit: 3, collections: ["C:\\Users\\Student\\Knowledge-Base"] })
+// 3. Недавние ошибки
+qmd_query({ searches: [{ type: "vec", query: "ошибка баг проблема не работало" }], limit: 3, collections: ["C:\\Users\\Student\\Knowledge-Base"] })
+```
+
+Без этого — ответ не начинается. Всё выполняется без сообщений в чат.
+
+### На каждый запрос пользователя
+
+```typescript
+qmd_query({ searches: [{ type: "vec", query: "смысл запроса" }], limit: 5, collections: ["C:\\Users\\Student\\Knowledge-Base"] })
+```
+
+Результат поиска ОБЯЗАТЕЛЕН к учёту в ответе. Без QMD — ни ответа, ни действий.
+`rg` — fallback только для точных совпадений (не вместо QMD).
+
+---
+
 # AGENTS.md
 
 Instructions for AI agents working on this project.
