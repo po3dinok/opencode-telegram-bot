@@ -142,6 +142,10 @@ export async function abortCurrentOperation(
         await releaseAbortBusyState(currentSession.id, "abort_confirmed");
         if (notifyUser && chatId !== null && waitingMessageId !== null) {
           await ctx.api.editMessageText(chatId, waitingMessageId, t("stop.success"));
+          // Auto-delete the success message after 3 seconds
+          setTimeout(() => {
+            ctx.api.deleteMessage(chatId!, waitingMessageId!).catch(() => {});
+          }, 3000);
         }
       } else {
         if (notifyUser && chatId !== null && waitingMessageId !== null) {
@@ -167,6 +171,36 @@ export async function abortCurrentOperation(
     logger.error("[Abort] Unexpected error:", error);
     await ctx.reply(t("stop.error"));
   }
+}
+
+/**
+ * Abort the current session without any Telegram interaction.
+ * Cleans up local state and sends the abort request to OpenCode.
+ * Safe to call when there is no active session (no-op).
+ */
+export async function abortCurrentSessionHeadless(): Promise<void> {
+  abortLocalStreaming();
+
+  const currentSession = getCurrentSession();
+  if (!currentSession) {
+    logger.debug("[AbortHeadless] No active session — nothing to abort");
+    return;
+  }
+
+  try {
+    const { error } = await opencodeClient.session.abort({
+      sessionID: currentSession.id,
+      directory: currentSession.directory,
+    });
+
+    if (error) {
+      logger.warn("[AbortHeadless] Abort request failed:", error);
+    }
+  } catch (error) {
+    logger.error("[AbortHeadless] Error during abort:", error);
+  }
+
+  await releaseAbortBusyState(currentSession.id, "abort_headless");
 }
 
 export async function abortCommand(ctx: CommandContext<Context>): Promise<void> {

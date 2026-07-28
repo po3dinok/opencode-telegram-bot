@@ -5,6 +5,7 @@ import { cleanupBotRuntime, createBot } from "../../bot/index.js";
 import { createScheduledTaskDeliverySender } from "../../bot/messages/scheduled-task-delivery.js";
 import { config } from "../../config.js";
 import { opencodeAutoRestartService } from "../../opencode/auto-restart.js";
+import { opencodeReadyLifecycle } from "../../opencode/ready-lifecycle.js";
 import {
   notifyOpencodeReadyIfHealthy,
   registerOpenCodeReadyRefreshHandler,
@@ -17,7 +18,17 @@ import { getRuntimePaths } from "../../runtime/paths.js";
 import { clearServiceStateFile } from "../../runtime/service/manager.js";
 import { getServiceStateFilePathFromEnv, isServiceChildProcess } from "../../runtime/service/env.js";
 import { getLogFilePath, initializeLogger, logger } from "../../utils/logger.js";
+import {
+  detectDuplicateInstance,
+  isTelegramConflictError,
+  removeInstanceLock,
+  writeInstanceLock,
+} from "../../utils/bot-instance-lock.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
+import {
+  loadHeartbeatSchedule,
+  reloadHeartbeatSchedule,
+} from "../services/heartbeat-loader-service.js";
 
 const SHUTDOWN_TIMEOUT_MS = 5000;
 
@@ -50,6 +61,16 @@ export async function startBotApp(): Promise<void> {
   logger.info(`Allowed User ID: ${config.telegram.allowedUserId}`);
   logger.debug(`[Runtime] Application start mode: ${mode}`);
 
+  // ── Instance lock: prevent duplicate instances with the same token ──
+  const EXIT_DUPLICATE = 7;
+  if (await detectDuplicateInstance(config.telegram.token)) {
+    process.exit(EXIT_DUPLICATE);
+    return;
+  }
+  await writeInstanceLock(config.telegram.token).catch((err) => {
+    logger.warn("[App] Could not write instance lock", err);
+  });
+
   await loadSettings();
   await reconcileStoredModelSelection();
   registerOpenCodeReadyRefreshHandler();
@@ -59,11 +80,20 @@ export async function startBotApp(): Promise<void> {
     createScheduledTaskDeliverySender(bot.api, config.telegram.allowedUserId),
   );
   safeBackgroundTask({
+    taskName: "app.heartbeatLoadSchedule",
+    task: loadHeartbeatSchedule,
+  });
+  safeBackgroundTask({
     taskName: "app.opencodeStartup",
     task: async () => {
       await opencodeAutoRestartService.start();
       await notifyOpencodeReadyIfHealthy("startup");
     },
+  });
+
+  const unsubscribeHeartbeatOnReady = opencodeReadyLifecycle.onReady(async () => {
+    logger.info("[App] OpenCode ready, reloading HEARTBEAT schedule...");
+    await reloadHeartbeatSchedule();
   });
 
   let shutdownStarted = false;
@@ -102,6 +132,7 @@ export async function startBotApp(): Promise<void> {
 
     shutdownStarted = true;
     logger.info(`[App] Received ${signal}, shutting down...`);
+    unsubscribeHeartbeatOnReady();
     cleanupBotRuntime(`app_shutdown_${signal.toLowerCase()}`);
     opencodeAutoRestartService.stop();
     scheduledTaskRuntime.shutdown();
@@ -121,6 +152,7 @@ export async function startBotApp(): Promise<void> {
     void clearManagedServiceState().catch((error) => {
       logger.warn("[App] Failed to clear managed service state", error);
     });
+    void removeInstanceLock();
   };
 
   const handleSigint = (): void => shutdown("SIGINT");
@@ -135,12 +167,31 @@ export async function startBotApp(): Promise<void> {
     logger.info("[Bot] Webhook removed, switching to long polling");
   }
 
+  // ── Start long-polling with 409 Conflict retry ──────────────────
+  const CONFLICT_RETRY_DELAY_MS = 15_000;
+  const CONFLICT_MAX_RETRIES = 5;
+
   try {
-    await bot.start({
-      onStart: (botInfo) => {
-        logger.info(`Bot @${botInfo.username} started!`);
-      },
-    });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await bot.start({
+          onStart: (botInfo) => {
+            logger.info(`Bot @${botInfo.username} started!`);
+          },
+        });
+        break; // success → exit retry loop
+      } catch (error) {
+        if (isTelegramConflictError(error) && attempt <= CONFLICT_MAX_RETRIES) {
+          logger.warn(
+            `[App] Telegram 409 Conflict (attempt ${attempt}/${CONFLICT_MAX_RETRIES}), retrying in ${CONFLICT_RETRY_DELAY_MS}ms`,
+            error,
+          );
+          await new Promise((r) => setTimeout(r, CONFLICT_RETRY_DELAY_MS));
+          continue;
+        }
+        throw error; // non-retryable or exhausted → let the outer catch handle it
+      }
+    }
   } finally {
     process.off("SIGINT", handleSigint);
     process.off("SIGTERM", handleSigterm);
@@ -148,11 +199,15 @@ export async function startBotApp(): Promise<void> {
       clearTimeout(shutdownTimeout);
       shutdownTimeout = null;
     }
+    unsubscribeHeartbeatOnReady();
     cleanupBotRuntime("app_shutdown_complete");
     opencodeAutoRestartService.stop();
     scheduledTaskRuntime.shutdown();
     await clearManagedServiceState().catch((error) => {
       logger.warn("[App] Failed to clear managed service state", error);
+    });
+    await removeInstanceLock().catch((error) => {
+      logger.warn("[App] Failed to remove instance lock", error);
     });
   }
 }

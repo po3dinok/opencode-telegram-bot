@@ -113,10 +113,28 @@ export function createOpencodeServeSpawnCommand(
 export function startLocalOpencodeServer(target: LocalOpencodeTarget): ChildProcess {
   const spawnCommand = createOpencodeServeSpawnCommand(target);
 
+  // Copy process env and strip server password so the spawned server runs without auth.
+  const childEnv: Record<string, string> = { ...process.env } as Record<string, string>;
+  delete childEnv.OPENCODE_SERVER_PASSWORD;
+
+  // Forward proxy env vars so the spawned server inherits proxy settings
+  const proxyEnvVars: Record<string, string | undefined> = {
+    HTTP_PROXY: process.env.HTTP_PROXY,
+    HTTPS_PROXY: process.env.HTTPS_PROXY,
+    NO_PROXY: process.env.NO_PROXY,
+  };
+
+  for (const [key, value] of Object.entries(proxyEnvVars)) {
+    if (value !== undefined) {
+      childEnv[key] = value;
+    }
+  }
+
   return spawn(spawnCommand.command, spawnCommand.args, {
     detached: true,
     stdio: "ignore",
     windowsHide: spawnCommand.windowsHide,
+    env: childEnv,
   });
 }
 
