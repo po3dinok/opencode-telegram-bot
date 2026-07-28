@@ -158,6 +158,11 @@ export function resolveInteractionGuardDecision(ctx: Context): GuardDecision {
       return createBusyBlockDecision(inputType, state, "command_not_allowed", command);
     }
 
+    // Let plain text through — processUserPrompt will use the prompt queue
+    if (inputType === "text" && !state) {
+      return createAllowDecision(inputType, state, command, true);
+    }
+
     if (state && allowsBusyInteraction(state.kind)) {
       if (state.expectedInput === "mixed") {
         if (inputType === "callback" || inputType === "text") {
