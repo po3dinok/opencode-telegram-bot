@@ -1,4 +1,5 @@
 import type { Api } from "grammy";
+import { InlineKeyboard } from "grammy";
 import { logger } from "../../utils/logger.js";
 import { opencodeClient } from "../../opencode/client.js";
 import { getGitWorktreeContext } from "../../app/services/worktree-service.js";
@@ -15,7 +16,20 @@ import {
 } from "../../app/services/model-context-limit-service.js";
 import { getStoredModel } from "../../app/services/model-selection-service.js";
 import { isExpectedOpencodeUnavailableError } from "../../utils/opencode-error.js";
-import type { FileChange, PinnedMessageState, TokensInfo } from "./pinned-message-types.js";
+import {
+  isTelegramRateLimited,
+  setTelegramRateLimitCooldown,
+  getTelegramRetryAfterMs,
+  getTelegramRateLimitCooldownMs,
+} from "../../utils/telegram-rate-limit-retry.js";
+import type { SubagentInfo } from "../../app/managers/summary-aggregator-types.js";
+import type {
+  FileChange,
+  PinnedMessageState,
+  SubagentDisplayInfo,
+  TokensInfo,
+} from "./pinned-message-types.js";
+import { SUBAGENT_LOGS_CALLBACK } from "../callbacks/subagent-logs-callback-handler.js";
 import { t } from "../../i18n/index.js";
 import {
   formatContextLine,
@@ -24,6 +38,8 @@ import {
 } from "./pinned-message-format.js";
 
 class PinnedMessageManager {
+  private static readonly MIN_UPDATE_INTERVAL_MS = 3_000;
+
   private api: Api | null = null;
   private chatId: number | null = null;
   private state: PinnedMessageState = {
@@ -41,6 +57,7 @@ class PinnedMessageManager {
     lastUpdated: 0,
     changedFiles: [],
     cost: 0,
+    subagents: [],
   };
   private contextLimit: number | null = null;
   private onKeyboardUpdateCallback?: (tokensUsed: number, tokensLimit: number) => void;
@@ -49,6 +66,7 @@ class PinnedMessageManager {
   private pendingUpdate = false;
   private pendingForceUpdate = false;
   private lastRenderedMessageText: string | null = null;
+  private lastSuccessfulUpdateTime = 0;
 
   /**
    * Initialize manager with bot API and chat ID
@@ -66,6 +84,87 @@ class PinnedMessageManager {
   }
 
   /**
+   * Update subagent info for the pinned message.
+   * Converts from full SubagentInfo to display-oriented SubagentDisplayInfo.
+   */
+  updateSubagentStats(subagents: SubagentInfo[]): void {
+    const display: SubagentDisplayInfo[] = subagents.map((s) => ({
+      cardId: s.cardId,
+      description: s.description || s.prompt || s.command || "",
+      status: s.status,
+      currentTool: s.currentTool,
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+      terminalMessage: s.terminalMessage,
+    }));
+
+    // Snapshot comparison to avoid unnecessary re-renders
+    const snapshot = display
+      .map((d) => `${d.cardId}|${d.status}|${d.currentTool ?? ""}|${d.updatedAt}`)
+      .join(",");
+    const lastSnapshot = JSON.stringify(this.state.subagents);
+    if (snapshot === lastSnapshot) {
+      return;
+    }
+
+    this.state.subagents = display;
+
+    // Track when the last running subagent resolved
+    const hasRunning = display.some((d) => d.status === "running" || d.status === "pending");
+    if (!hasRunning) {
+      this.state.subagentResolvedAt = Date.now();
+    } else {
+      this.state.subagentResolvedAt = undefined;
+    }
+
+    // Start/stop the duration refresh timer
+    this.toggleSubagentTimer(display);
+
+    // Debounce via scheduleDebouncedUpdate() instead of calling updatePinnedMessage()
+    // directly — coalesces rapid subagent events to avoid hitting Telegram edit rate limits.
+    this.scheduleDebouncedUpdate();
+  }
+
+  /** Format a duration in ms to a short human-readable string like "6.5 мин". */
+  private formatDuration(ms: number): string {
+    const seconds = Math.floor(ms / 1000);
+    if (seconds < 60) return `${seconds}с`;
+    const minutes = seconds / 60;
+    return `${minutes.toFixed(1)} мин`;
+  }
+
+  /**
+   * Shorten a cardId to the last 10 chars for compact display.
+   * e.g. "bg_e9de1278e3f2a1b4" → "e3f2a1b4"
+   */
+  private shortenCardId(cardId: string): string {
+    if (cardId.length <= 10) return cardId;
+    return cardId.slice(-10);
+  }
+
+  private subagentRefreshTimer: ReturnType<typeof setInterval> | null = null;
+
+  private toggleSubagentTimer(subagents: SubagentDisplayInfo[]): void {
+    const hasActive = subagents.some((s) => s.status === "running" || s.status === "pending");
+    if (hasActive && !this.subagentRefreshTimer) {
+      // Refresh durations every 30s while subagents are running
+      this.subagentRefreshTimer = setInterval(() => {
+        void this.updatePinnedMessage();
+      }, 30_000);
+    } else if (!hasActive && this.subagentRefreshTimer) {
+      clearInterval(this.subagentRefreshTimer);
+      this.subagentRefreshTimer = null;
+    }
+  }
+
+  private stopSubagentTimer(): void {
+    if (this.subagentRefreshTimer) {
+      clearInterval(this.subagentRefreshTimer);
+      this.subagentRefreshTimer = null;
+    }
+  }
+
+  /**
    * Called when session changes - create new pinned message
    */
   async onSessionChange(sessionId: string, sessionTitle: string): Promise<void> {
@@ -74,6 +173,9 @@ class PinnedMessageManager {
     // Reset tokens for new session
     this.state.tokensUsed = 0;
     this.state.cost = 0;
+    this.state.subagents = [];
+    this.state.subagentResolvedAt = undefined;
+    this.stopSubagentTimer();
 
     // Update state
     this.state.sessionId = sessionId;
@@ -116,9 +218,12 @@ class PinnedMessageManager {
     this.state.attachActive = false;
     this.state.attachBusy = false;
     this.state.changedFiles = [];
+    this.state.subagents = [];
+    this.state.subagentResolvedAt = undefined;
     this.lastRenderedMessageText = null;
     this.pendingUpdate = false;
     this.pendingForceUpdate = false;
+    this.stopSubagentTimer();
 
     await this.refreshProjectMetadata();
     await this.fetchContextLimit();
@@ -720,6 +825,21 @@ class PinnedMessageManager {
       lines.push(formatCostLine(this.state.cost));
     }
 
+    if (this.state.subagents.length > 0) {
+      const running = this.state.subagents.filter(
+        (s) => s.status === "running" || s.status === "pending",
+      ).length;
+      const completed = this.state.subagents.filter((s) => s.status === "completed").length;
+      const errors = this.state.subagents.filter((s) => s.status === "error").length;
+
+      const parts: string[] = [];
+      if (running > 0) parts.push(`${running} 🔄`);
+      if (completed > 0) parts.push(`${completed} ✅`);
+      if (errors > 0) parts.push(`${errors} ❌`);
+      lines.push("");
+      lines.push(t("pinned.line.agents", { status: parts.join(" · ") }));
+    }
+
     if (this.state.changedFiles.length > 0) {
       const maxFiles = 10;
       const total = this.state.changedFiles.length;
@@ -744,6 +864,62 @@ class PinnedMessageManager {
 
     return lines.join("\n");
   }
+
+  /**
+   * Build the subagent logs inline keyboard when subagents are active.
+   * Shows a single 📋 Logs button.
+   * Returns undefined when there are no subagents.
+   */
+  private getSubagentKeyboard(): InlineKeyboard | undefined {
+    if (this.state.subagents.length === 0) {
+      return undefined;
+    }
+    return new InlineKeyboard().text("📋 Logs", SUBAGENT_LOGS_CALLBACK);
+  }
+
+  /**
+   * Format subagent status logs for the 📋 Logs button.
+   * Returns one line per subagent with description, status, and duration.
+   */
+  getSubagentLogsText(): string | null {
+    if (this.state.subagents.length === 0) {
+      return null;
+    }
+
+    const lines: string[] = [];
+    for (const sa of this.state.subagents) {
+      const now = Date.now();
+      const elapsed = this.formatDuration(
+        sa.status === "running" || sa.status === "pending"
+          ? now - sa.createdAt
+          : sa.updatedAt - sa.createdAt,
+      );
+      const desc = sa.description ? `— ${sa.description}` : "";
+
+      if (sa.status === "running" || sa.status === "pending") {
+        const tool = sa.currentTool?.trim() ? ` | ${sa.currentTool}` : "";
+        lines.push(`🔄 ${desc} (${elapsed})${tool}`);
+      } else if (sa.status === "completed") {
+        lines.push(`✅ ${desc} (${elapsed})`);
+      } else if (sa.status === "error") {
+        const errMsg = sa.terminalMessage?.trim() ? ` — ${sa.terminalMessage}` : "";
+        lines.push(`❌ ${desc} (${elapsed})${errMsg}`);
+      }
+    }
+
+    if (lines.length === 0) {
+      return null;
+    }
+
+    const TELEGRAM_MESSAGE_LIMIT = 4096;
+    const text = lines.join("\n");
+    if (text.length <= TELEGRAM_MESSAGE_LIMIT) {
+      return text;
+    }
+
+    return text.slice(0, TELEGRAM_MESSAGE_LIMIT - 10) + "\n...";
+  }
+
   /**
    * Create and pin a new status message
    */
@@ -755,9 +931,12 @@ class PinnedMessageManager {
 
     try {
       const text = this.formatMessage();
+      const keyboard = this.getSubagentKeyboard();
 
       // Send new message
-      const sentMessage = await this.api.sendMessage(this.chatId, text);
+      const sentMessage = keyboard
+        ? await this.api.sendMessage(this.chatId, text, { reply_markup: keyboard })
+        : await this.api.sendMessage(this.chatId, text);
 
       this.state.messageId = sentMessage.message_id;
       this.state.chatId = this.chatId;
@@ -781,7 +960,7 @@ class PinnedMessageManager {
   /**
    * Update existing pinned message text
    */
-  private async updatePinnedMessage(forceUpdate: boolean = false): Promise<void> {
+  public async updatePinnedMessage(forceUpdate: boolean = false): Promise<void> {
     if (!this.api || !this.chatId || !this.state.messageId) {
       return;
     }
@@ -813,6 +992,16 @@ class PinnedMessageManager {
         return;
       }
 
+      // Minimum interval throttle — don't call editMessageText more often than once per 3s
+      const timeSinceLastUpdate = Date.now() - this.lastSuccessfulUpdateTime;
+      if (this.lastSuccessfulUpdateTime > 0 && timeSinceLastUpdate < PinnedMessageManager.MIN_UPDATE_INTERVAL_MS) {
+        const waitMs = PinnedMessageManager.MIN_UPDATE_INTERVAL_MS - timeSinceLastUpdate;
+        this.pendingUpdate = true;
+        logger.debug(`[PinnedManager] Throttling pinned update, waiting ${waitMs}ms`);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue;
+      }
+
       const text = this.formatMessage();
 
       if (!shouldForceUpdate && text === this.lastRenderedMessageText) {
@@ -820,8 +1009,29 @@ class PinnedMessageManager {
         continue;
       }
 
+      // Check global rate-limit cooldown before making the API call
+      if (isTelegramRateLimited()) {
+        const cooldownMs = getTelegramRateLimitCooldownMs();
+        logger.warn(
+          `[PinnedManager] Rate-limited (cooldown ${cooldownMs}ms), waiting...`,
+        );
+        this.pendingUpdate = true;
+        // Await the cooldown instead of returning — prevents tight re-entry loop
+        // that flooded logs with thousands of "Rate-limited" warnings.
+        await new Promise((resolve) => setTimeout(resolve, cooldownMs + 500));
+        continue;
+      }
+
       try {
-        await this.api.editMessageText(this.chatId, this.state.messageId, text);
+        const keyboard = this.getSubagentKeyboard();
+        if (keyboard) {
+          await this.api.editMessageText(this.chatId, this.state.messageId, text, {
+            reply_markup: keyboard,
+          });
+        } else {
+          await this.api.editMessageText(this.chatId, this.state.messageId, text);
+        }
+        this.lastSuccessfulUpdateTime = Date.now();
         this.state.lastUpdated = Date.now();
         this.lastRenderedMessageText = text;
 
@@ -837,20 +1047,49 @@ class PinnedMessageManager {
         const errorMessage =
           err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
 
+        // GrammyError может иметь error_code 429 и description с "Too Many Requests",
+        // но .message — "Call to 'editMessageText' failed!" — БЕЗ слова 429.
+        // Проверяем и .error_code на объекте ошибки.
+        const errorCode =
+          typeof err === "object" && err !== null
+            ? (err as Record<string, unknown>).error_code
+            : undefined;
+        const is429 =
+          errorCode === 429 ||
+          errorMessage.includes("429") ||
+          errorMessage.includes("too many requests");
+
         // Handle "message is not modified" error silently
-        if (errorMessage.includes("message is not modified")) {
+        if (!is429 && errorMessage.includes("message is not modified")) {
           this.lastRenderedMessageText = text;
           continue;
         }
 
         // Handle "message to edit not found" - recreate
-        if (errorMessage.includes("message to edit not found")) {
+        if (!is429 && errorMessage.includes("message to edit not found")) {
           logger.warn("[PinnedManager] Pinned message was deleted, recreating...");
           this.state.messageId = null;
           this.lastRenderedMessageText = null;
           this.pendingForceUpdate = false;
           clearPinnedMessageId();
           await this.createPinnedMessage();
+          continue;
+        }
+
+        // Handle 429 Too Many Requests — set global cooldown and wait
+        if (is429) {
+          const retryAfterMs = getTelegramRetryAfterMs(err, 5_000);
+          if (retryAfterMs !== null) {
+            setTelegramRateLimitCooldown(retryAfterMs);
+            logger.warn(
+              `[PinnedManager] 429 rate-limited for ${Math.round(retryAfterMs / 1000)}s, waiting...`,
+            );
+          }
+          // Re-set pending flag and await cooldown instead of returning —
+          // prevents tight re-entry loop that flooded logs.
+          this.pendingUpdate = true;
+          const waitMs = retryAfterMs ?? 5_000;
+          await new Promise((resolve) => setTimeout(resolve, waitMs + 500));
           continue;
         }
 
@@ -884,6 +1123,16 @@ class PinnedMessageManager {
   }
 
   /**
+   * Inject subagents from a crash snapshot.
+   * Used when the bot restarts and subagents were lost.
+   */
+  injectCrashSubagents(subagents: SubagentDisplayInfo[]): void {
+    this.state.subagents = subagents;
+    this.toggleSubagentTimer(subagents);
+    void this.updatePinnedMessage();
+  }
+
+  /**
    * Get current state (for debugging/status)
    */
   getState(): PinnedMessageState {
@@ -914,9 +1163,12 @@ class PinnedMessageManager {
       this.state.projectBranch = null;
       this.state.projectWorktreePath = null;
       this.state.changedFiles = [];
+      this.state.subagents = [];
+      this.state.subagentResolvedAt = undefined;
       this.lastRenderedMessageText = null;
       this.pendingUpdate = false;
       this.pendingForceUpdate = false;
+      this.stopSubagentTimer();
       clearPinnedMessageId();
       return;
     }
@@ -937,9 +1189,12 @@ class PinnedMessageManager {
       this.state.tokensUsed = 0;
       this.state.tokensLimit = 0;
       this.state.changedFiles = [];
+      this.state.subagents = [];
+      this.state.subagentResolvedAt = undefined;
       this.lastRenderedMessageText = null;
       this.pendingUpdate = false;
       this.pendingForceUpdate = false;
+      this.stopSubagentTimer();
       clearPinnedMessageId();
 
       logger.info("[PinnedManager] Cleared pinned message state");

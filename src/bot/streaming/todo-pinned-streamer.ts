@@ -1,4 +1,8 @@
 import { logger } from "../../utils/logger.js";
+import {
+  isTelegramRateLimited,
+  getTelegramRateLimitCooldownMs,
+} from "../../utils/telegram-rate-limit-retry.js";
 
 interface TodoItem {
   content: string;
@@ -65,7 +69,7 @@ class TodoPinnedStreamer {
   private state: PinnedState | null = null;
   private pendingUpdate: PendingUpdate | null = null;
   private updateTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly throttleMs = 500;
+  private readonly throttleMs = 3000;
 
   constructor(callbacks: TodoPinnedStreamerCallbacks) {
     this.sendText = callbacks.sendText;
@@ -106,6 +110,22 @@ class TodoPinnedStreamer {
   }
 
   private async flush(sessionId: string, text: string): Promise<void> {
+    // Check global rate-limit cooldown before making API calls
+    if (isTelegramRateLimited()) {
+      const cooldownMs = getTelegramRateLimitCooldownMs();
+      logger.warn(
+        `[TodoPinned] Telegram rate-limited (cooldown ${cooldownMs}ms), deferring todo update`,
+      );
+      // Re-schedule flush after cooldown
+      this.updateTimer = setTimeout(() => {
+        this.updateTimer = null;
+        this.flush(sessionId, text).catch((e) =>
+          logger.error("[TodoPinned] Deferred flush failed:", e),
+        );
+      }, cooldownMs + 500);
+      return;
+    }
+
     try {
       if (this.state && this.state.sessionId === sessionId && this.state.messageId) {
         // Edit existing pinned message
@@ -173,7 +193,7 @@ class TodoPinnedStreamer {
     if (messageId) {
       try {
         await this.deleteMessage(sessionId, messageId);
-      } catch (err) {
+      } catch {
         logger.debug(`[TodoPinned] Delete ignored (already gone): reason=${reason}`);
       }
     }
@@ -201,7 +221,7 @@ class TodoPinnedStreamer {
     if (messageId) {
       try {
         await this.deleteMessage(sessionId, messageId);
-      } catch (err) {
+      } catch {
         logger.debug(`[TodoPinned] Delete ignored in clearAll: reason=${reason}`);
       }
     }

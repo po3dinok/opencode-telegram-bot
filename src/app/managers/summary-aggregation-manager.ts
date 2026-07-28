@@ -1,4 +1,4 @@
-import { Event, ToolState } from "@opencode-ai/sdk/v2";
+import { Event } from "@opencode-ai/sdk/v2";
 import type { Bot } from "grammy";
 import type { CodeFileData } from "../formatters/summary-formatter.js";
 import { normalizePathForDisplay, prepareCodeFile } from "../formatters/summary-formatter.js";
@@ -7,172 +7,31 @@ import type { PermissionRequest } from "../types/permission.js";
 import type { FileChange } from "../types/summary.js";
 import { logger } from "../../utils/logger.js";
 import { getCurrentProject } from "../stores/settings-store.js";
-
-export interface SummaryInfo {
-  sessionId: string;
-  text: string;
-  messageCount: number;
-  lastUpdated: number;
-}
-
-export interface MessageCompletionInfo {
-  agent?: string;
-  providerID?: string;
-  modelID?: string;
-  createdAt?: number;
-  completedAt?: number;
-}
-
-type MessageCompleteCallback = (
-  sessionId: string,
-  messageId: string,
-  messageText: string,
-  completionInfo: MessageCompletionInfo,
-) => void;
-
-type MessagePartialCallback = (sessionId: string, messageId: string, messageText: string) => void;
-
-export interface ThinkingSection {
-  id: string;
-  title?: string;
-  text: string;
-}
-
-export interface ThinkingUpdate {
-  sessionId: string;
-  messageId: string;
-  sections: ThinkingSection[];
-  isFirstUpdate: boolean;
-}
-
-type ExternalUserInputCallback = (
-  sessionId: string,
-  messageId: string,
-  messageText: string,
-) => void | Promise<void>;
-
-interface MessagePartDeltaEventRaw {
-  type: "message.part.delta";
-  properties: {
-    part?: {
-      id?: string;
-      sessionID?: string;
-      messageID?: string;
-      type?: string;
-      text?: string;
-    };
-    sessionID?: string;
-    messageID?: string;
-    partID?: string;
-    type?: string;
-    delta?: string;
-  };
-}
-
-export interface ToolInfo {
-  sessionId: string;
-  messageId: string;
-  callId: string;
-  tool: string;
-  state: ToolState;
-  input?: { [key: string]: unknown };
-  title?: string;
-  metadata?: { [key: string]: unknown };
-  hasFileAttachment?: boolean;
-}
-
-export interface ToolFileInfo extends ToolInfo {
-  hasFileAttachment: true;
-  fileData: CodeFileData;
-}
-
-type ToolCallback = (toolInfo: ToolInfo) => void;
-
-type RootToolUpdateCallback = (toolInfo: ToolInfo) => void;
-
-type ToolFileCallback = (fileInfo: ToolFileInfo) => void;
-
-type QuestionCallback = (questions: Question[], requestID: string, sessionId: string) => void;
-
-type QuestionErrorCallback = () => void;
-
-type ThinkingCallback = (update: ThinkingUpdate) => void;
-
-type ThinkingFinishedCallback = (sessionId: string, messageId: string) => void;
-
-export interface TokensInfo {
-  input: number;
-  output: number;
-  reasoning: number;
-  cacheRead: number;
-  cacheWrite: number;
-}
-
-type TokensCallback = (tokens: TokensInfo, isCompleted: boolean) => void;
-
-type CostCallback = (cost: number) => void;
-
-export type SubagentStatus = "pending" | "running" | "completed" | "error";
-
-export interface SubagentInfo {
-  cardId: string;
-  sessionId: string | null;
-  parentSessionId: string;
-  agent: string;
-  description: string;
-  prompt: string;
-  command?: string;
-  status: SubagentStatus;
-  providerID?: string;
-  modelID?: string;
-  tokens: TokensInfo;
-  cost: number;
-  currentTool?: string;
-  currentToolInput?: { [key: string]: unknown };
-  currentToolTitle?: string;
-  terminalMessage?: string;
-  updatedAt: number;
-}
-
-type SubagentCallback = (sessionId: string, subagents: SubagentInfo[]) => void;
-
-type SessionCompactedCallback = (sessionId: string, directory: string) => void;
-
-type SessionErrorCallback = (sessionId: string, message: string) => void;
-
-export interface SessionRetryInfo {
-  sessionId: string;
-  attempt?: number;
-  message: string;
-  next?: number;
-}
-
-type SessionRetryCallback = (retryInfo: SessionRetryInfo) => void;
-
-type SessionIdleCallback = (sessionId: string) => void;
-
-type PermissionCallback = (request: PermissionRequest) => void;
-
-type SessionDiffCallback = (sessionId: string, diffs: FileChange[]) => void;
-
-type FileChangeCallback = (change: FileChange) => void;
-
-type ClearedCallback = () => void;
+import { saveSubagentSnapshot, clearSubagentSnapshot } from "./subagent-snapshot.js";
+import {
+  TypedEventEmitter,
+  type SummaryInfo,
+  type MessageCompletionInfo,
+  type ThinkingSection,
+  type ThinkingUpdate,
+  type ToolInfo,
+  type ToolFileInfo,
+  type TokensInfo,
+  type SubagentStatus,
+  type SubagentInfo,
+  type SessionRetryInfo,
+  type TextMessageState,
+  type MessagePartDeltaEventRaw,
+  normalizeSnapshotValue,
+  extractFirstUpdatedFileFromTitle,
+  countDiffChangesFromText,
+} from "./summary-aggregator-types.js";
+import { TextMessageTracker } from "./text-message-tracker.js";
+import { ThinkingTracker } from "./thinking-tracker.js";
 
 interface PreparedToolFileContext {
   fileData: CodeFileData | null;
   fileChange: FileChange | null;
-}
-
-interface TextMessageState {
-  orderedPartIds: string[];
-  partTexts: Map<string, string>;
-  optimisticUpdateCount: number;
-}
-
-interface ThinkingMessageState {
-  orderedPartIds: string[];
-  sections: Map<string, ThinkingSection>;
 }
 
 interface SubagentState extends SubagentInfo {
@@ -182,90 +41,48 @@ interface SubagentState extends SubagentInfo {
   createdAt: number;
 }
 
-function extractFirstUpdatedFileFromTitle(title: string): string {
-  for (const rawLine of title.split("\n")) {
-    const line = rawLine.trim();
-    if (line.length >= 3 && line[1] === " " && /[AMDURC]/.test(line[0])) {
-      return line.slice(2).trim();
-    }
-  }
-  return "";
-}
+export type SummaryAggregatorEvents = {
+  complete: [
+    sessionId: string,
+    messageId: string,
+    messageText: string,
+    completionInfo: MessageCompletionInfo,
+  ];
+  partial: [sessionId: string, messageId: string, messageText: string];
+  externalUserInput: [sessionId: string, messageId: string, messageText: string];
+  tool: [toolInfo: ToolInfo];
+  rootToolUpdate: [toolInfo: ToolInfo];
+  toolFile: [fileInfo: ToolFileInfo];
+  question: [questions: Question[], requestID: string, sessionId: string];
+  questionError: [];
+  thinking: [update: ThinkingUpdate];
+  thinkingFinished: [sessionId: string, messageId: string];
+  tokens: [tokens: TokensInfo, isCompleted: boolean];
+  cost: [cost: number];
+  subagent: [sessionId: string, subagents: SubagentInfo[]];
+  sessionCompacted: [sessionId: string, directory: string];
+  sessionError: [sessionId: string, message: string];
+  sessionRetry: [retryInfo: SessionRetryInfo];
+  sessionIdle: [sessionId: string];
+  permission: [request: PermissionRequest];
+  sessionDiff: [sessionId: string, diffs: FileChange[]];
+  fileChange: [change: FileChange];
+  cleared: [];
+};
 
-function countDiffChangesFromText(text: string): { additions: number; deletions: number } {
-  let additions = 0;
-  let deletions = 0;
-
-  for (const line of text.split("\n")) {
-    if (line.startsWith("+") && !line.startsWith("+++")) {
-      additions++;
-      continue;
-    }
-
-    if (line.startsWith("-") && !line.startsWith("---")) {
-      deletions++;
-    }
-  }
-
-  return { additions, deletions };
-}
-
-function normalizeSnapshotValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => normalizeSnapshotValue(item));
-  }
-
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, entryValue]) => [key, normalizeSnapshotValue(entryValue)]),
-    );
-  }
-
-  return value;
-}
-
-class SummaryAggregator {
+class SummaryAggregator extends TypedEventEmitter<SummaryAggregatorEvents> {
   private currentSessionId: string | null = null;
-  private textMessageStates: Map<string, TextMessageState> = new Map();
-  private thinkingMessageStates: Map<string, ThinkingMessageState> = new Map();
   private messages: Map<string, { role: string }> = new Map();
   private messageCount = 0;
   private lastUpdated = 0;
-  private onCompleteCallback: MessageCompleteCallback | null = null;
-  private onPartialCallback: MessagePartialCallback | null = null;
-  private onExternalUserInputCallback: ExternalUserInputCallback | null = null;
-  private onToolCallback: ToolCallback | null = null;
-  private onRootToolUpdateCallback: RootToolUpdateCallback | null = null;
-  private onToolFileCallback: ToolFileCallback | null = null;
-  private onQuestionCallback: QuestionCallback | null = null;
-  private onQuestionErrorCallback: QuestionErrorCallback | null = null;
-  private onThinkingCallback: ThinkingCallback | null = null;
-  private onThinkingFinishedCallback: ThinkingFinishedCallback | null = null;
-  private onTokensCallback: TokensCallback | null = null;
-  private onCostCallback: CostCallback | null = null;
-  private onSubagentCallback: SubagentCallback | null = null;
-  private onSessionCompactedCallback: SessionCompactedCallback | null = null;
-  private onSessionErrorCallback: SessionErrorCallback | null = null;
-  private onSessionRetryCallback: SessionRetryCallback | null = null;
-  private onSessionIdleCallback: SessionIdleCallback | null = null;
-  private onPermissionCallback: PermissionCallback | null = null;
-  private onSessionDiffCallback: SessionDiffCallback | null = null;
-  private onFileChangeCallback: FileChangeCallback | null = null;
-  private onClearedCallback: ClearedCallback | null = null;
   private processedToolStates: Set<string> = new Set();
-  private thinkingFiredForMessages: Set<string> = new Set();
-  private thinkingFinishedForMessages: Set<string> = new Set();
   private deliveredExternalUserMessageIds: Set<string> = new Set();
-  private knownTextPartIds: Map<string, Set<string>> = new Map();
   private bot: Bot | null = null;
   private chatId: number | null = null;
   private typingTimer: ReturnType<typeof setInterval> | null = null;
   private typingIndicatorEnabled = true;
   private lastTypingErrorTs = 0;
   private readonly TYPING_ERROR_COOLDOWN_MS = 30_000;
-  private partHashes: Map<string, Set<string>> = new Map();
   private trackedSessionParents: Map<string, string | null> = new Map();
   private subagentStates: Map<string, SubagentState> = new Map();
   private subagentOrder: string[] = [];
@@ -275,93 +92,12 @@ class SummaryAggregator {
   private fallbackSubagentCardIdsByParent: Map<string, string[]> = new Map();
   private lastSubagentSnapshot = "";
 
+  private textTracker = new TextMessageTracker();
+  private thinkingTracker = new ThinkingTracker();
+
   setBotAndChatId(bot: Bot, chatId: number): void {
     this.bot = bot;
     this.chatId = chatId;
-  }
-
-  setOnComplete(callback: MessageCompleteCallback): void {
-    this.onCompleteCallback = callback;
-  }
-
-  setOnPartial(callback: MessagePartialCallback): void {
-    this.onPartialCallback = callback;
-  }
-
-  setOnExternalUserInput(callback: ExternalUserInputCallback): void {
-    this.onExternalUserInputCallback = callback;
-  }
-
-  setOnTool(callback: ToolCallback): void {
-    this.onToolCallback = callback;
-  }
-
-  setOnRootToolUpdate(callback: RootToolUpdateCallback): void {
-    this.onRootToolUpdateCallback = callback;
-  }
-
-  setOnToolFile(callback: ToolFileCallback): void {
-    this.onToolFileCallback = callback;
-  }
-
-  setOnQuestion(callback: QuestionCallback): void {
-    this.onQuestionCallback = callback;
-  }
-
-  setOnQuestionError(callback: QuestionErrorCallback): void {
-    this.onQuestionErrorCallback = callback;
-  }
-
-  setOnThinking(callback: ThinkingCallback): void {
-    this.onThinkingCallback = callback;
-  }
-
-  setOnThinkingFinished(callback: ThinkingFinishedCallback): void {
-    this.onThinkingFinishedCallback = callback;
-  }
-
-  setOnTokens(callback: TokensCallback): void {
-    this.onTokensCallback = callback;
-  }
-
-  setOnCost(callback: CostCallback): void {
-    this.onCostCallback = callback;
-  }
-
-  setOnSubagent(callback: SubagentCallback): void {
-    this.onSubagentCallback = callback;
-  }
-
-  setOnSessionCompacted(callback: SessionCompactedCallback): void {
-    this.onSessionCompactedCallback = callback;
-  }
-
-  setOnSessionError(callback: SessionErrorCallback): void {
-    this.onSessionErrorCallback = callback;
-  }
-
-  setOnSessionRetry(callback: SessionRetryCallback): void {
-    this.onSessionRetryCallback = callback;
-  }
-
-  setOnSessionIdle(callback: SessionIdleCallback): void {
-    this.onSessionIdleCallback = callback;
-  }
-
-  setOnPermission(callback: PermissionCallback): void {
-    this.onPermissionCallback = callback;
-  }
-
-  setOnSessionDiff(callback: SessionDiffCallback): void {
-    this.onSessionDiffCallback = callback;
-  }
-
-  setOnFileChange(callback: FileChangeCallback): void {
-    this.onFileChangeCallback = callback;
-  }
-
-  setOnCleared(callback: ClearedCallback): void {
-    this.onClearedCallback = callback;
   }
 
   setTypingIndicatorEnabled(enabled: boolean): void {
@@ -494,17 +230,45 @@ class SummaryAggregator {
     }
   }
 
+  /**
+   * Recover child sessions from API data after a restart.
+   * Takes an array of child sessions (fetched from session.children API) and
+   * tracks any that aren't already known, enriching each from its session title.
+   * Safe to call when no session is set — returns immediately.
+   */
+  recoverChildSessions(children: Array<{ id: string; title?: string }>): void {
+    if (!this.currentSessionId) {
+      return;
+    }
+
+    let changed = false;
+
+    for (const child of children) {
+      if (!child.id || child.id === this.currentSessionId) {
+        continue;
+      }
+
+      if (!this.trackedSessionParents.has(child.id)) {
+        this.trackChildSession(child.id, this.currentSessionId);
+        changed = true;
+      }
+
+      const subagent = this.getOrCreateSubagentForSession(child.id);
+      this.enrichSubagentFromSessionTitle(subagent, child.title);
+    }
+
+    if (changed) {
+      this.emitSubagentState();
+    }
+  }
+
   clear(): void {
     this.stopTypingIndicator();
     this.currentSessionId = null;
-    this.textMessageStates.clear();
-    this.thinkingMessageStates.clear();
+    this.textTracker.clear();
+    this.thinkingTracker.clear();
     this.messages.clear();
-    this.partHashes.clear();
-    this.knownTextPartIds.clear();
     this.processedToolStates.clear();
-    this.thinkingFiredForMessages.clear();
-    this.thinkingFinishedForMessages.clear();
     this.deliveredExternalUserMessageIds.clear();
     this.trackedSessionParents.clear();
     this.subagentStates.clear();
@@ -514,20 +278,21 @@ class SummaryAggregator {
     this.pendingChildSessionIdsByParent.clear();
     this.fallbackSubagentCardIdsByParent.clear();
     this.lastSubagentSnapshot = "";
+    // Clear persisted subagent snapshot
+    clearSubagentSnapshot().catch(() => {});
     this.messageCount = 0;
     this.lastUpdated = 0;
 
-    if (this.onClearedCallback) {
-      try {
-        this.onClearedCallback();
-      } catch (err) {
-        logger.error("[Aggregator] Error in clear callback:", err);
-      }
-    }
+    this.emit("cleared");
   }
 
   private isTrackedChildSession(sessionId: string): boolean {
     return this.trackedSessionParents.has(sessionId) && sessionId !== this.currentSessionId;
+  }
+
+  /** Returns true if the given session ID is a tracked child session AND is currently focused via subagent navigation. */
+  private isFocusedSubagentSession(_sessionId: string): boolean {
+    return false;
   }
 
   /**
@@ -583,7 +348,7 @@ class SummaryAggregator {
   }
 
   private emitSubagentState(): void {
-    if (!this.currentSessionId || !this.onSubagentCallback || this.subagentOrder.length === 0) {
+    if (!this.currentSessionId || this.subagentOrder.length === 0) {
       return;
     }
 
@@ -607,6 +372,7 @@ class SummaryAggregator {
         currentToolInput: state.currentToolInput ? { ...state.currentToolInput } : undefined,
         currentToolTitle: state.currentToolTitle,
         terminalMessage: state.terminalMessage,
+        createdAt: state.createdAt,
         updatedAt: state.updatedAt,
       }));
 
@@ -637,7 +403,25 @@ class SummaryAggregator {
 
     this.lastSubagentSnapshot = snapshot;
 
-    this.onSubagentCallback(this.currentSessionId, subagents);
+    this.emit("subagent", this.currentSessionId, subagents);
+
+    // Persist minimal snapshot for crash recovery
+    const persistEntries = this.subagentOrder
+      .map((cardId) => {
+        const st = this.subagentStates.get(cardId);
+        if (!st) return null;
+        return {
+          cardId: st.cardId,
+          description: st.description || st.prompt || st.command || "",
+          status: st.status,
+          currentTool: st.currentTool,
+          createdAt: st.createdAt,
+          updatedAt: st.updatedAt,
+          terminalMessage: st.terminalMessage,
+        };
+      })
+      .filter((e): e is NonNullable<typeof e> => e !== null);
+    void saveSubagentSnapshot(this.currentSessionId, persistEntries);
   }
 
   private createSubagentState(
@@ -947,7 +731,7 @@ class SummaryAggregator {
 
   private updateSubagentToolState(
     sessionId: string,
-    state: ToolState,
+    state: { [key: string]: unknown },
     tool: string,
     input?: { [key: string]: unknown },
     title?: string,
@@ -1068,10 +852,15 @@ class SummaryAggregator {
         };
         this.updateSubagentFromAssistantMessage(assistantInfo);
       }
-      return;
+
+      // If this subagent is not focused, stop processing here
+      if (!this.isFocusedSubagentSession(info.sessionID)) {
+        return;
+      }
+      // Focused subagent: fall through to normal message processing
     }
 
-    if (info.sessionID !== this.currentSessionId) {
+    if (info.sessionID !== this.currentSessionId && !this.isFocusedSubagentSession(info.sessionID)) {
       return;
     }
 
@@ -1085,17 +874,13 @@ class SummaryAggregator {
     }
 
     if (info.role === "assistant") {
-      if (!this.textMessageStates.has(messageID)) {
-        this.textMessageStates.set(messageID, {
-          orderedPartIds: [],
-          partTexts: new Map(),
-          optimisticUpdateCount: 0,
-        });
+      const isNewMessage = !this.textTracker.hasMessageState(messageID);
+      if (isNewMessage) {
         this.messageCount++;
         this.startTypingIndicator();
       }
 
-      const textState = this.getOrCreateTextMessageState(messageID);
+      const textState = this.textTracker.getOrCreateTextMessageState(messageID);
 
       const assistantMessage = info as {
         agent?: string;
@@ -1105,7 +890,7 @@ class SummaryAggregator {
       };
       const time = assistantMessage.time;
       const isCompleted = Boolean(time?.completed);
-      const messageText = this.getCombinedMessageText(messageID);
+      const messageText = this.textTracker.getCombinedMessageText(messageID);
 
       if (!isCompleted && textState.optimisticUpdateCount === 1) {
         this.emitPartialText(info.sessionID, messageID, messageText);
@@ -1123,7 +908,7 @@ class SummaryAggregator {
         cost?: number;
       };
 
-      if (this.onTokensCallback && assistantInfo.tokens) {
+      if (assistantInfo.tokens) {
         const tokens: TokensInfo = {
           input: assistantInfo.tokens.input,
           output: assistantInfo.tokens.output,
@@ -1135,7 +920,7 @@ class SummaryAggregator {
           `[Aggregator] Tokens: input=${tokens.input}, output=${tokens.output}, reasoning=${tokens.reasoning}, cacheRead=${tokens.cacheRead}, cacheWrite=${tokens.cacheWrite}, completed=${isCompleted}`,
         );
         // Call synchronously so keyboardManager is updated before onComplete sends the reply
-        this.onTokensCallback(tokens, isCompleted);
+        this.emit("tokens", tokens, isCompleted);
       }
 
       if (isCompleted) {
@@ -1146,13 +931,13 @@ class SummaryAggregator {
         );
 
         // Extract and report cost
-        if (this.onCostCallback && assistantInfo.cost !== undefined) {
+        if (assistantInfo.cost !== undefined) {
           logger.debug(`[Aggregator] Cost: $${assistantInfo.cost.toFixed(2)}`);
-          this.onCostCallback(assistantInfo.cost);
+          this.emit("cost", assistantInfo.cost);
         }
 
-        if (this.onCompleteCallback && finalText.length > 0) {
-          this.onCompleteCallback(this.currentSessionId!, messageID, finalText, {
+        if (finalText.length > 0) {
+          this.emit("complete", info.sessionID, messageID, finalText, {
             agent: assistantMessage.agent,
             providerID: assistantMessage.providerID,
             modelID: assistantMessage.modelID,
@@ -1161,12 +946,12 @@ class SummaryAggregator {
           });
         }
 
-          this.cleanupCompletedMessage(messageID);
+        this.cleanupCompletedMessage(messageID);
 
-          logger.debug(
-            `[Aggregator] Message completed cleanup: remaining messages=${this.textMessageStates.size}`,
-          );
-        }
+        logger.debug(
+          `[Aggregator] Message completed cleanup: remaining messages=${this.textTracker.hasActiveMessage() ? "some" : "0"}`,
+        );
+      }
 
       this.lastUpdated = Date.now();
     }
@@ -1223,23 +1008,32 @@ class SummaryAggregator {
         this.updateSubagentStepFinish(part.sessionID, part.tokens, part.cost, part.snapshot);
       }
 
-      this.lastUpdated = Date.now();
-      return;
+      // For focused subagents, fall through to process text/reasoning parts
+      if (part.type !== "text" && part.type !== "reasoning") {
+        this.lastUpdated = Date.now();
+        return;
+      }
+
+      if (!this.isFocusedSubagentSession(part.sessionID)) {
+        this.lastUpdated = Date.now();
+        return;
+      }
+      // Focused subagent text/reasoning: fall through to normal part processing
     }
 
     const messageID = part.messageID;
     const messageInfo = this.messages.get(messageID);
 
     if (part.type === "text") {
-      this.registerKnownTextPart(messageID, part.id);
-      this.registerTextPart(messageID, part.id);
+      this.textTracker.registerKnownTextPart(messageID, part.id);
+      this.textTracker.registerTextPart(messageID, part.id);
     }
 
     if (part.type === "reasoning") {
-      this.registerThinkingPart(
+      this.thinkingTracker.registerThinkingPart(
         messageID,
         part.id,
-        this.extractReasoningTitle(part as unknown as Record<string, unknown>),
+        this.thinkingTracker.extractReasoningTitle(part as unknown as Record<string, unknown>),
       );
     }
 
@@ -1267,7 +1061,7 @@ class SummaryAggregator {
         part.id,
         deltaFromUpdated,
         partText,
-        this.extractReasoningTitle(part as unknown as Record<string, unknown>),
+        this.thinkingTracker.extractReasoningTitle(part as unknown as Record<string, unknown>),
       );
       this.lastUpdated = Date.now();
       return;
@@ -1277,17 +1071,17 @@ class SummaryAggregator {
       // Fire the thinking callback on every reasoning update. The first update
       // preserves the old lightweight indicator behavior for callers that do
       // not display full reasoning content.
-      const isFirstUpdate = !this.thinkingFiredForMessages.has(messageID);
+      const isFirstUpdate = !this.thinkingTracker.hasThinkingFired(messageID);
       if (isFirstUpdate) {
-        this.thinkingFiredForMessages.add(messageID);
+        this.thinkingTracker.markThinkingFired(messageID);
       }
 
       const partText = "text" in part && typeof part.text === "string" ? part.text : "";
-      const wasUpdated = this.setThinkingPartSnapshot(
+      const wasUpdated = this.thinkingTracker.setThinkingPartSnapshot(
         messageID,
         part.id,
         partText,
-        this.extractReasoningTitle(part as unknown as Record<string, unknown>),
+        this.thinkingTracker.extractReasoningTitle(part as unknown as Record<string, unknown>),
       );
       if (isFirstUpdate || wasUpdated) {
         this.emitThinkingUpdate(part.sessionID, messageID, isFirstUpdate);
@@ -1295,15 +1089,15 @@ class SummaryAggregator {
     } else if (part.type === "text" && "text" in part && part.text) {
       const wasUpdated =
         messageInfo && messageInfo.role === "assistant"
-          ? this.setTextPartSnapshot(messageID, part.id, part.text)
-          : this.setOptimisticTextSnapshot(messageID, part.id, part.text);
+          ? this.textTracker.setTextPartSnapshot(messageID, part.id, part.text)
+          : this.textTracker.setOptimisticTextSnapshot(messageID, part.id, part.text);
       if (!wasUpdated) {
         return;
       }
 
       this.emitThinkingFinishedOnce(part.sessionID, messageID);
 
-      const fullText = this.getCombinedMessageText(messageID);
+      const fullText = this.textTracker.getCombinedMessageText(messageID);
 
       if (messageInfo && messageInfo.role === "assistant") {
         this.startTypingIndicator();
@@ -1311,7 +1105,7 @@ class SummaryAggregator {
       } else if (messageInfo && messageInfo.role === "user") {
         this.emitExternalUserInputIfReady(part.sessionID, messageID);
       } else {
-        const state = this.getOrCreateTextMessageState(messageID);
+        const state = this.textTracker.getOrCreateTextMessageState(messageID);
         state.optimisticUpdateCount++;
 
         if (state.optimisticUpdateCount >= 2) {
@@ -1331,19 +1125,17 @@ class SummaryAggregator {
         `[Aggregator] Tool event: callID=${part.callID}, tool=${part.tool}, status=${"status" in state ? state.status : "unknown"}`,
       );
 
-      if (this.onRootToolUpdateCallback) {
-        this.onRootToolUpdateCallback({
-          sessionId: part.sessionID,
-          messageId: messageID,
-          callId: part.callID,
-          tool: part.tool,
-          state: part.state,
-          input,
-          title,
-          metadata: "metadata" in state ? (state.metadata as { [key: string]: unknown }) : undefined,
-          hasFileAttachment: false,
-        });
-      }
+      this.emit("rootToolUpdate", {
+        sessionId: part.sessionID,
+        messageId: messageID,
+        callId: part.callID,
+        tool: part.tool,
+        state: part.state,
+        input,
+        title,
+        metadata: "metadata" in state ? (state.metadata as { [key: string]: unknown }) : undefined,
+        hasFileAttachment: false,
+      });
 
       if (part.tool === "question") {
         logger.debug(`[Aggregator] Question tool part update:`, JSON.stringify(part, null, 2));
@@ -1354,11 +1146,9 @@ class SummaryAggregator {
           logger.info(
             `[Aggregator] Question tool failed with error, clearing active poll. callID=${part.callID}`,
           );
-          if (this.onQuestionErrorCallback) {
-            setImmediate(() => {
-              this.onQuestionErrorCallback!();
-            });
-          }
+          setImmediate(() => {
+            this.emit("questionError");
+          });
           return;
         }
 
@@ -1400,23 +1190,21 @@ class SummaryAggregator {
             `[Aggregator] Sending tool notification to Telegram: tool=${part.tool}, title=${title || "N/A"}`,
           );
 
-          if (this.onToolCallback) {
-            this.onToolCallback(toolData);
-          }
+          this.emit("tool", toolData);
 
-          if (preparedFileContext.fileData && this.onToolFileCallback) {
+          if (preparedFileContext.fileData) {
             logger.debug(
               `[Aggregator] Sending ${part.tool} file: ${preparedFileContext.fileData.filename} (${preparedFileContext.fileData.buffer.length} bytes)`,
             );
-            this.onToolFileCallback({
+            this.emit("toolFile", {
               ...toolData,
               hasFileAttachment: true,
               fileData: preparedFileContext.fileData,
             });
           }
 
-          if (preparedFileContext.fileChange && this.onFileChangeCallback) {
-            this.onFileChangeCallback(preparedFileContext.fileChange);
+          if (preparedFileContext.fileChange) {
+            this.emit("fileChange", preparedFileContext.fileChange);
           }
         }
       }
@@ -1437,9 +1225,12 @@ class SummaryAggregator {
       return;
     }
 
-    if (partType === "reasoning" || (!partType && this.isKnownThinkingPart(messageID, partID))) {
+    if (
+      partType === "reasoning" ||
+      (!partType && this.thinkingTracker.isKnownThinkingPart(messageID, partID))
+    ) {
       const title = part
-        ? this.extractReasoningTitle(part as unknown as Record<string, unknown>)
+        ? this.thinkingTracker.extractReasoningTitle(part as unknown as Record<string, unknown>)
         : undefined;
       this.applyThinkingDelta(sessionID, messageID, partID, delta, part?.text, title);
       return;
@@ -1450,20 +1241,19 @@ class SummaryAggregator {
     }
 
     if (partType === "text") {
-      this.registerKnownTextPart(messageID, partID);
-      this.registerTextPart(messageID, partID);
+      this.textTracker.registerKnownTextPart(messageID, partID);
+      this.textTracker.registerTextPart(messageID, partID);
     } else {
-      const knownTextIds = this.knownTextPartIds.get(messageID);
-      const isKnownTextPart = knownTextIds?.has(partID) ?? false;
-      const thinkingFired = this.thinkingFiredForMessages.has(messageID);
+      const isKnownTextPart = this.textTracker.hasKnownTextPart(messageID, partID);
+      const thinkingFired = this.thinkingTracker.hasThinkingFired(messageID);
 
       if (thinkingFired && !isKnownTextPart) {
         return;
       }
 
       if (!thinkingFired && !isKnownTextPart) {
-        this.registerKnownTextPart(messageID, partID);
-        this.registerTextPart(messageID, partID);
+        this.textTracker.registerKnownTextPart(messageID, partID);
+        this.textTracker.registerTextPart(messageID, partID);
       }
     }
 
@@ -1478,13 +1268,13 @@ class SummaryAggregator {
     delta: string,
     fullTextHint?: string,
   ): void {
-    if (sessionID !== this.currentSessionId) {
+    if (sessionID !== this.currentSessionId && !this.isFocusedSubagentSession(sessionID)) {
       return;
     }
 
-    this.registerTextPart(messageID, partID);
+    this.textTracker.registerTextPart(messageID, partID);
 
-    const state = this.getOrCreateTextMessageState(messageID);
+    const state = this.textTracker.getOrCreateTextMessageState(messageID);
     const previous = state.partTexts.get(partID) || "";
     let accumulated = `${previous}${delta}`;
 
@@ -1494,7 +1284,7 @@ class SummaryAggregator {
 
     state.partTexts.set(partID, accumulated);
 
-    const combined = this.getCombinedMessageText(messageID);
+    const combined = this.textTracker.getCombinedMessageText(messageID);
     if (!combined.trim()) {
       return;
     }
@@ -1509,86 +1299,9 @@ class SummaryAggregator {
     this.emitPartialText(sessionID, messageID, combined);
   }
 
-  private extractReasoningTitle(part: Record<string, unknown>): string | undefined {
-    for (const key of ["title", "heading", "summary", "name"]) {
-      const value = part[key];
-      if (typeof value === "string" && value.trim()) {
-        return value;
-      }
-    }
-
-    const metadata = part.metadata;
-    if (metadata && typeof metadata === "object") {
-      for (const key of ["title", "heading", "summary", "name"]) {
-        const value = (metadata as Record<string, unknown>)[key];
-        if (typeof value === "string" && value.trim()) {
-          return value;
-        }
-      }
-    }
-
-    return undefined;
-  }
-
-  private getOrCreateThinkingMessageState(messageID: string): ThinkingMessageState {
-    let state = this.thinkingMessageStates.get(messageID);
-    if (!state) {
-      state = {
-        orderedPartIds: [],
-        sections: new Map(),
-      };
-      this.thinkingMessageStates.set(messageID, state);
-    }
-    return state;
-  }
-
-  private isKnownThinkingPart(messageID: string, partID: string): boolean {
-    return this.thinkingMessageStates.get(messageID)?.sections.has(partID) ?? false;
-  }
-
-  private registerThinkingPart(messageID: string, partID: string, title?: string): void {
-    const state = this.getOrCreateThinkingMessageState(messageID);
-    if (!state.orderedPartIds.includes(partID)) {
-      state.orderedPartIds.push(partID);
-    }
-
-    const existing = state.sections.get(partID);
-    if (!existing) {
-      const section: ThinkingSection = { id: partID, text: "" };
-      if (title) {
-        section.title = title;
-      }
-      state.sections.set(partID, section);
-      return;
-    }
-
-    if (title && existing.title !== title) {
-      existing.title = title;
-    }
-  }
-
-  private setThinkingPartSnapshot(
-    messageID: string,
-    partID: string,
-    text: string,
-    title?: string,
-  ): boolean {
-    this.registerThinkingPart(messageID, partID, title);
-
-    const state = this.getOrCreateThinkingMessageState(messageID);
-    const existing = state.sections.get(partID);
-    const nextTitle = title ?? existing?.title;
-
-    if (existing && existing.text === text && existing.title === nextTitle) {
-      return false;
-    }
-
-    const next: ThinkingSection = { id: partID, text };
-    if (nextTitle) {
-      next.title = nextTitle;
-    }
-    state.sections.set(partID, next);
-    return true;
+  private getOrCreateTextMessageState(messageID: string): TextMessageState {
+    // Note: We still use this internally but delegate to textTracker for data
+    return this.textTracker.getOrCreateTextMessageState(messageID);
   }
 
   private applyThinkingDelta(
@@ -1599,13 +1312,13 @@ class SummaryAggregator {
     fullTextHint?: string,
     title?: string,
   ): void {
-    if (sessionID !== this.currentSessionId) {
+    if (sessionID !== this.currentSessionId && !this.isFocusedSubagentSession(sessionID)) {
       return;
     }
 
-    this.registerThinkingPart(messageID, partID, title);
+    this.thinkingTracker.registerThinkingPart(messageID, partID, title);
 
-    const state = this.getOrCreateThinkingMessageState(messageID);
+    const state = this.thinkingTracker.getOrCreateThinkingMessageState(messageID);
     const existing = state.sections.get(partID);
     const previous = existing?.text ?? "";
     let accumulated = `${previous}${delta}`;
@@ -1614,20 +1327,8 @@ class SummaryAggregator {
       accumulated = fullTextHint;
     }
 
-    this.setThinkingPartSnapshot(messageID, partID, accumulated, title ?? existing?.title);
+    this.thinkingTracker.setThinkingPartSnapshot(messageID, partID, accumulated, title ?? existing?.title);
     this.emitThinkingUpdate(sessionID, messageID, false);
-  }
-
-  private getThinkingSections(messageID: string): ThinkingSection[] {
-    const state = this.thinkingMessageStates.get(messageID);
-    if (!state) {
-      return [];
-    }
-
-    return state.orderedPartIds
-      .map((partID) => state.sections.get(partID))
-      .filter((section): section is ThinkingSection => Boolean(section))
-      .map((section) => ({ ...section }));
   }
 
   private emitThinkingUpdate(
@@ -1635,34 +1336,27 @@ class SummaryAggregator {
     messageId: string,
     isFirstUpdate: boolean,
   ): void {
-    if (!this.onThinkingCallback) {
-      return;
-    }
-
-    const sections = this.getThinkingSections(messageId);
+    const sections = this.thinkingTracker.getThinkingSections(messageId);
     if (sections.length === 0) {
       return;
     }
 
-    const callback = this.onThinkingCallback;
     setImmediate(() => {
-      callback({ sessionId, messageId, sections, isFirstUpdate });
+      this.emit("thinking", { sessionId, messageId, sections, isFirstUpdate });
     });
   }
 
   private emitThinkingFinishedOnce(sessionId: string, messageId: string): void {
     if (
-      !this.onThinkingFinishedCallback ||
-      !this.thinkingFiredForMessages.has(messageId) ||
-      this.thinkingFinishedForMessages.has(messageId)
+      !this.thinkingTracker.hasThinkingFired(messageId) ||
+      this.thinkingTracker.hasThinkingFinished(messageId)
     ) {
       return;
     }
 
-    this.thinkingFinishedForMessages.add(messageId);
-    const callback = this.onThinkingFinishedCallback;
+    this.thinkingTracker.markThinkingFinished(messageId);
     setImmediate(() => {
-      callback(sessionId, messageId);
+      this.emit("thinkingFinished", sessionId, messageId);
     });
   }
 
@@ -1676,7 +1370,7 @@ class SummaryAggregator {
       return;
     }
 
-    const messageText = this.getCombinedMessageText(messageId).trim();
+    const messageText = this.textTracker.getCombinedMessageText(messageId).trim();
     if (!messageText) {
       return;
     }
@@ -1684,115 +1378,38 @@ class SummaryAggregator {
     this.deliveredExternalUserMessageIds.add(messageId);
     this.cleanupCompletedMessage(messageId);
 
-    if (!this.onExternalUserInputCallback) {
-      return;
-    }
-
-    const callback = this.onExternalUserInputCallback;
     setImmediate(() => {
-      Promise.resolve(callback(sessionId, messageId, messageText)).catch((err) => {
+      Promise.resolve(
+        (() => {
+          this.emit("externalUserInput", sessionId, messageId, messageText);
+        })(),
+      ).catch((err) => {
         logger.error("[Aggregator] Error in external user input callback:", err);
       });
     });
   }
 
   private cleanupCompletedMessage(messageId: string): void {
-    this.textMessageStates.delete(messageId);
-    this.thinkingMessageStates.delete(messageId);
+    this.textTracker.cleanupCompletedMessage(messageId);
+    this.thinkingTracker.cleanupCompletedMessage(messageId);
     this.messages.delete(messageId);
-    this.partHashes.delete(messageId);
-    this.knownTextPartIds.delete(messageId);
-    this.thinkingFiredForMessages.delete(messageId);
-    this.thinkingFinishedForMessages.delete(messageId);
 
-    if (this.textMessageStates.size === 0) {
+    if (!this.textTracker.hasActiveMessage()) {
       logger.debug("[Aggregator] No more active messages, stopping typing indicator");
       this.stopTypingIndicator();
     }
   }
 
   private emitPartialText(sessionId: string, messageId: string, messageText: string): void {
-    if (!this.onPartialCallback || !messageText.trim()) {
+    if (!messageText.trim()) {
       return;
     }
 
     try {
-      this.onPartialCallback(sessionId, messageId, messageText);
+      this.emit("partial", sessionId, messageId, messageText);
     } catch (err) {
       logger.error("[Aggregator] Error in partial callback:", err);
     }
-  }
-
-  private getOrCreateTextMessageState(messageID: string): TextMessageState {
-    const existing = this.textMessageStates.get(messageID);
-    if (existing) {
-      return existing;
-    }
-
-    const state: TextMessageState = {
-      orderedPartIds: [],
-      partTexts: new Map(),
-      optimisticUpdateCount: 0,
-    };
-    this.textMessageStates.set(messageID, state);
-    return state;
-  }
-
-  private registerKnownTextPart(messageID: string, partID: string): void {
-    if (!this.knownTextPartIds.has(messageID)) {
-      this.knownTextPartIds.set(messageID, new Set());
-    }
-
-    this.knownTextPartIds.get(messageID)!.add(partID);
-  }
-
-  private registerTextPart(messageID: string, partID: string): void {
-    const state = this.getOrCreateTextMessageState(messageID);
-    if (!state.orderedPartIds.includes(partID)) {
-      state.orderedPartIds.push(partID);
-    }
-  }
-
-  private setTextPartSnapshot(messageID: string, partID: string, text: string): boolean {
-    const normalized = text;
-    const partHash = this.hashString(`${partID}\n${normalized}`);
-
-    if (!this.partHashes.has(messageID)) {
-      this.partHashes.set(messageID, new Set());
-    }
-
-    const hashes = this.partHashes.get(messageID)!;
-    if (hashes.has(partHash)) {
-      return false;
-    }
-
-    hashes.add(partHash);
-
-    this.registerTextPart(messageID, partID);
-    const state = this.getOrCreateTextMessageState(messageID);
-    state.partTexts.set(partID, normalized);
-    return true;
-  }
-
-  private setOptimisticTextSnapshot(messageID: string, partID: string, text: string): boolean {
-    const wasUpdated = this.setTextPartSnapshot(messageID, partID, text);
-    if (!wasUpdated) {
-      return false;
-    }
-
-    const state = this.getOrCreateTextMessageState(messageID);
-    state.orderedPartIds = [partID];
-    state.partTexts = new Map([[partID, text]]);
-    return true;
-  }
-
-  private getCombinedMessageText(messageID: string): string {
-    const state = this.textMessageStates.get(messageID);
-    if (!state) {
-      return "";
-    }
-
-    return state.orderedPartIds.map((partID) => state.partTexts.get(partID) || "").join("");
   }
 
   private prepareToolFileContext(
@@ -1902,16 +1519,6 @@ class SummaryAggregator {
     return { fileData: null, fileChange: null };
   }
 
-  private hashString(str: string): string {
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-      const char = str.charCodeAt(i);
-      hash = (hash << 5) - hash + char;
-      hash = hash & hash;
-    }
-    return hash.toString(36);
-  }
-
   private handleSessionStatus(
     event: Event & {
       type: "session.status";
@@ -1931,11 +1538,10 @@ class SummaryAggregator {
       return;
     }
 
-    if (status?.type !== "retry" || !this.onSessionRetryCallback) {
+    if (status?.type !== "retry") {
       return;
     }
 
-    const callback = this.onSessionRetryCallback;
     const message = status.message?.trim() || "Unknown retry error";
 
     logger.warn(
@@ -1943,7 +1549,7 @@ class SummaryAggregator {
     );
 
     setImmediate(() => {
-      callback({
+      this.emit("sessionRetry", {
         sessionId: sessionID,
         attempt: status.attempt,
         message,
@@ -1974,12 +1580,9 @@ class SummaryAggregator {
     // Stop typing indicator when session goes idle
     this.stopTypingIndicator();
 
-    if (this.onSessionIdleCallback) {
-      const callback = this.onSessionIdleCallback;
-      setImmediate(() => {
-        callback(sessionID);
-      });
-    }
+    setImmediate(() => {
+      this.emit("sessionIdle", sessionID);
+    });
   }
 
   private handleSessionCompacted(
@@ -1997,14 +1600,12 @@ class SummaryAggregator {
     logger.info(`[Aggregator] Session compacted: ${sessionID}`);
 
     // Reload context from history after compaction
-    if (this.onSessionCompactedCallback) {
-      setImmediate(() => {
-        const project = getCurrentProject();
-        if (project) {
-          this.onSessionCompactedCallback!(sessionID, project.worktree);
-        }
-      });
-    }
+    setImmediate(() => {
+      const project = getCurrentProject();
+      if (project) {
+        this.emit("sessionCompacted", sessionID, project.worktree);
+      }
+    });
   }
 
   private handleSessionError(
@@ -2037,12 +1638,23 @@ class SummaryAggregator {
     logger.warn(`[Aggregator] Session error: ${sessionID}: ${message}`);
     this.stopTypingIndicator();
 
-    if (this.onSessionErrorCallback) {
-      const callback = this.onSessionErrorCallback;
-      setImmediate(() => {
-        callback(sessionID, message);
-      });
+    // Mark all running/pending subagents as errored
+    for (const subagent of this.subagentStates.values()) {
+      if (subagent.parentSessionId !== sessionID) continue;
+      if (subagent.status === "running" || subagent.status === "pending") {
+        subagent.status = "error";
+        subagent.currentTool = undefined;
+        subagent.currentToolInput = undefined;
+        subagent.currentToolTitle = undefined;
+        subagent.terminalMessage = message;
+        subagent.updatedAt = Date.now();
+      }
     }
+    this.emitSubagentState();
+
+    setImmediate(() => {
+      this.emit("sessionError", sessionID, message);
+    });
   }
 
   private handleQuestionAsked(
@@ -2061,16 +1673,15 @@ class SummaryAggregator {
 
     logger.info(`[Aggregator] Question asked: requestID=${id}, questions=${questions.length}`);
 
-    if (this.onQuestionCallback) {
-      const callback = this.onQuestionCallback;
-      setImmediate(async () => {
-        try {
-          await callback(questions as Question[], id, sessionID);
-        } catch (err) {
-          logger.error("[Aggregator] Error in question callback:", err);
-        }
-      });
-    }
+    setImmediate(async () => {
+      try {
+        await (async () => {
+          this.emit("question", questions as Question[], id, sessionID);
+        })();
+      } catch (err) {
+        logger.error("[Aggregator] Error in question callback:", err);
+      }
+    });
   }
 
   private handleSessionDiff(event: Event): void {
@@ -2085,18 +1696,15 @@ class SummaryAggregator {
 
     logger.debug(`[Aggregator] Session diff: ${properties.diff.length} files changed`);
 
-    if (this.onSessionDiffCallback) {
-      const diffs: FileChange[] = properties.diff.map((d) => ({
-        file: d.file,
-        additions: d.additions,
-        deletions: d.deletions,
-      }));
+    const diffs: FileChange[] = properties.diff.map((d) => ({
+      file: d.file,
+      additions: d.additions,
+      deletions: d.deletions,
+    }));
 
-      const callback = this.onSessionDiffCallback;
-      setImmediate(() => {
-        callback(properties.sessionID, diffs);
-      });
-    }
+    setImmediate(() => {
+      this.emit("sessionDiff", properties.sessionID, diffs);
+    });
   }
 
   private handlePermissionAsked(
@@ -2120,16 +1728,15 @@ class SummaryAggregator {
       `[Aggregator] Permission asked: requestID=${request.id}, type=${request.permission}, patterns=${request.patterns.length}, subagent=${isTrackedChild}`,
     );
 
-    if (this.onPermissionCallback) {
-      const callback = this.onPermissionCallback;
-      setImmediate(async () => {
-        try {
-          await callback(request as PermissionRequest);
-        } catch (err) {
-          logger.error("[Aggregator] Error in permission callback:", err);
-        }
-      });
-    }
+    setImmediate(async () => {
+      try {
+        await (async () => {
+          this.emit("permission", request as PermissionRequest);
+        })();
+      } catch (err) {
+        logger.error("[Aggregator] Error in permission callback:", err);
+      }
+    });
   }
 }
 

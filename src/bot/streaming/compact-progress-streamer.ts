@@ -7,6 +7,9 @@ interface CompactProgressState {
   latestText: string;
   toolCallIds: Set<string>;
   filePaths: Set<string>;
+  agentRunning: number;
+  agentCompleted: number;
+  agentError: number;
   timer: ReturnType<typeof setTimeout> | null;
   task: Promise<boolean>;
   cancelled: boolean;
@@ -31,6 +34,9 @@ function createInitialState(sessionId: string): CompactProgressState {
     latestText: "",
     toolCallIds: new Set(),
     filePaths: new Set(),
+    agentRunning: 0,
+    agentCompleted: 0,
+    agentError: 0,
     timer: null,
     task: Promise.resolve(true),
     cancelled: false,
@@ -71,12 +77,65 @@ export class CompactProgressStreamer {
     this.updateActivity(sessionId, t("progress.compact.responding"));
   }
 
+  updateAgentActivity(sessionId: string): void {
+    const state = this.getOrCreateState(sessionId);
+
+    const prefix = this.getAgentPrefix(state);
+    if (!prefix) {
+      return;
+    }
+
+    const text = prefix.trimEnd();
+    state.latestText = t("progress.compact.activity", {
+      header: t("progress.compact.working_header"),
+      activity: text,
+    });
+    this.ensureTimer(state);
+  }
+
   updateWaitingForQuestion(sessionId: string): void {
     this.updateActivity(sessionId, t("progress.compact.waiting_question"));
   }
 
   updateWaitingForPermission(sessionId: string): void {
     this.updateActivity(sessionId, t("progress.compact.waiting_permission"));
+  }
+
+  updateAgentCount(
+    sessionId: string,
+    running: number,
+    completed: number,
+    error: number,
+  ): void {
+    const state = this.getOrCreateState(sessionId);
+
+    state.agentRunning = running;
+    state.agentCompleted = completed;
+    state.agentError = error;
+
+    // If no compact message exists yet and agents are present, trigger display
+    if (state.messageId === null && (running > 0 || completed > 0 || error > 0)) {
+      const prefix = this.getAgentPrefix(state);
+      if (prefix) {
+        state.latestText = t("progress.compact.activity", {
+          header: t("progress.compact.working_header"),
+          activity: prefix.trimEnd(),
+        });
+        this.ensureTimer(state);
+      }
+    }
+  }
+
+  private getAgentPrefix(state: CompactProgressState): string {
+    if (state.agentRunning === 0 && state.agentCompleted === 0 && state.agentError === 0) {
+      return "";
+    }
+
+    const parts: string[] = [];
+    if (state.agentRunning > 0) parts.push(`${state.agentRunning}⏳`);
+    if (state.agentCompleted > 0) parts.push(`${state.agentCompleted}✅`);
+    if (state.agentError > 0) parts.push(`${state.agentError}❌`);
+    return `🧩${parts.join("·")}  `;
   }
 
   addToolCall(sessionId: string, callId: string): void {
@@ -102,33 +161,17 @@ export class CompactProgressStreamer {
       return;
     }
 
-    const isEmpty = state.toolCallIds.size === 0 && state.filePaths.size === 0;
-
-    if (!isEmpty) {
-      state.latestText = t("progress.compact.done", {
-        header: t("progress.compact.finished_header"),
-        tools: state.toolCallIds.size,
-        files: state.filePaths.size,
-      });
-    }
+    const agentPrefix = this.getAgentPrefix(state);
+    state.latestText = t("progress.compact.done", {
+      header: agentPrefix
+        ? `${t("progress.compact.finished_header")}  ${agentPrefix.trimEnd()}`
+        : t("progress.compact.finished_header"),
+      tools: state.toolCallIds.size,
+      files: state.filePaths.size,
+    });
 
     this.clearTimer(state);
     await state.task.catch(() => false);
-
-    if (isEmpty) {
-      // Delete the progress message if it was sent, instead of sending empty "✅"
-      if (state.messageId !== null && this.deleteText) {
-        try {
-          await this.deleteText(sessionId, state.messageId);
-        } catch (_err) {
-          // ignore
-        }
-      }
-      this.cancelState(state);
-      this.states.delete(sessionId);
-      logger.debug(`[CompactProgress] Suppressed empty finalize: session=${sessionId}`);
-      return;
-    }
 
     await this.syncState(state, "finalize");
 
@@ -187,9 +230,13 @@ export class CompactProgressStreamer {
       return;
     }
 
+    const agentPrefix = this.getAgentPrefix(state);
+    const activityText = agentPrefix
+      ? `${agentPrefix}${normalizedActivity}`
+      : normalizedActivity;
     state.latestText = t("progress.compact.activity", {
       header: t("progress.compact.working_header"),
-      activity: normalizedActivity,
+      activity: activityText,
     });
     this.ensureTimer(state);
   }

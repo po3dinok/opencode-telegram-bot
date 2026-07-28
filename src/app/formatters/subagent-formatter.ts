@@ -1,7 +1,6 @@
 import { t } from "../../i18n/index.js";
 import { formatCompactToolInfo } from "./summary-formatter.js";
-import type { SubagentInfo } from "../managers/summary-aggregation-manager.js";
-import type { ToolInfo } from "../managers/summary-aggregation-manager.js";
+import type { SubagentInfo, ToolInfo } from "../managers/summary-aggregator-types.js";
 
 function formatModelDisplayName(providerID?: string | null, modelID?: string | null): string {
   if (providerID && modelID) {

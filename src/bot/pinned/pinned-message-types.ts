@@ -14,6 +14,20 @@ export interface TokensInfo {
 }
 
 /**
+ * Minimal subagent info for pinned message display.
+ * Derived from SubagentInfo in summary-aggregation-manager.ts.
+ */
+export interface SubagentDisplayInfo {
+  cardId: string;
+  description: string;
+  status: "pending" | "running" | "completed" | "error";
+  currentTool?: string;
+  createdAt: number;
+  updatedAt: number;
+  terminalMessage?: string;
+}
+
+/**
  * State of the pinned status message
  */
 export interface PinnedMessageState {
@@ -31,4 +45,10 @@ export interface PinnedMessageState {
   lastUpdated: number;
   changedFiles: FileChange[];
   cost?: number;
+  subagents: SubagentDisplayInfo[];
+  /**
+   * Snapshot timestamp for duration refresh timer control.
+   * Set when the last subagent completed/errored, cleared when all subagents clear.
+   */
+  subagentResolvedAt?: number;
 }

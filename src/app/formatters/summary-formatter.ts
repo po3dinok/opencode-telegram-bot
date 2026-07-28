@@ -1,4 +1,4 @@
-import type { ToolInfo } from "../managers/summary-aggregation-manager.js";
+import type { ToolInfo } from "../managers/summary-aggregator-types.js";
 import * as path from "path";
 import { config } from "../../config.js";
 import { logger } from "../../utils/logger.js";
