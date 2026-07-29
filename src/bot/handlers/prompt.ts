@@ -150,6 +150,8 @@ export async function processUserPrompt(
   fileParts: FilePartInput[] = [],
   options: ProcessPromptOptions = {},
 ): Promise<boolean> {
+  const chatId = ctx.chat?.id;
+  logger.info(`[TRACE] processUserPrompt called: chatId=${chatId}, text="${text.slice(0, 100)}", fileParts=${fileParts.length}`);
   const { bot, ensureEventSubscription } = deps;
   const responseMode =
     options.responseMode ?? (getTtsMode() === "all" ? "text_and_tts" : "text_only");

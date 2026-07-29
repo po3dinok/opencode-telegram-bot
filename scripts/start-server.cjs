@@ -11,7 +11,7 @@ delete env.OPENCODE_SERVER_PASSWORD;
 
 const proc = spawn(
   process.env.COMSPEC || "cmd.exe",
-  ["/d", "/c", "opencode.cmd", "serve", "--port", "4098", "--hostname", "127.0.0.1"],
+  ["/d", "/c", "opencode.cmd", "serve", "--port", "4097", "--hostname", "127.0.0.1"],
   {
     stdio: "inherit",
     windowsHide: true,

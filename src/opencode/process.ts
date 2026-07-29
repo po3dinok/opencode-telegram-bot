@@ -117,11 +117,16 @@ export function startLocalOpencodeServer(target: LocalOpencodeTarget): ChildProc
   const childEnv: Record<string, string> = { ...process.env } as Record<string, string>;
   delete childEnv.OPENCODE_SERVER_PASSWORD;
 
-  // Forward proxy env vars so the spawned server inherits proxy settings
+  // Forward proxy env vars so the spawned server inherits proxy settings.
+  // If TELEGRAM_PROXY_URL is set and HTTP_PROXY/HTTPS_PROXY aren't already
+  // in the environment, forward it so the spawned OpenCode server's outbound
+  // calls go through the proxy. Works for both HTTP and SOCKS proxies.
+  const telegramProxyUrl = process.env.TELEGRAM_PROXY_URL;
   const proxyEnvVars: Record<string, string | undefined> = {
-    HTTP_PROXY: process.env.HTTP_PROXY,
-    HTTPS_PROXY: process.env.HTTPS_PROXY,
-    NO_PROXY: process.env.NO_PROXY,
+    HTTP_PROXY: process.env.HTTP_PROXY || telegramProxyUrl,
+    HTTPS_PROXY: process.env.HTTPS_PROXY || telegramProxyUrl,
+    // Always exclude loopback from proxy so health checks and local API calls bypass it
+    NO_PROXY: process.env.NO_PROXY || "127.0.0.1,localhost",
   };
 
   for (const [key, value] of Object.entries(proxyEnvVars)) {

@@ -57,6 +57,7 @@ export function queuePromptForMerging(
   const existing = pendingByChat.get(chatId);
 
   if (mergeWindowMs <= 0 || (!existing && text.length < TELEGRAM_SPLIT_CHUNK_MIN_LENGTH)) {
+    logger.info(`[TRACE] queuePromptForMerging: calling processUserPrompt immediately: chatId=${chatId}, text="${text.slice(0, 100)}", mergeWindowMs=${mergeWindowMs}`);
     void processUserPrompt(ctx, text, deps).catch((err) => {
       logger.error(`[Bot] Failed to process prompt (chatId=${chatId})`, err);
     });

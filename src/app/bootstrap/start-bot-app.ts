@@ -171,12 +171,19 @@ export async function startBotApp(): Promise<void> {
   const CONFLICT_RETRY_DELAY_MS = 15_000;
   const CONFLICT_MAX_RETRIES = 5;
 
-  try {
+    try {
     for (let attempt = 1; ; attempt++) {
       try {
         await bot.start({
           onStart: (botInfo) => {
             logger.info(`Bot @${botInfo.username} started!`);
+            // Notify user that bot has started
+            bot.api
+              .sendMessage(
+                config.telegram.allowedUserId,
+                `✅ Бот @${botInfo.username} v${version} запущен`,
+              )
+              .catch((err: unknown) => logger.warn("[App] Failed to send startup message", err));
           },
         });
         break; // success → exit retry loop

@@ -32,8 +32,11 @@ for /f "tokens=2 delims=," %%a in ('wmic process where "CommandLine like '%%open
 
 timeout /t 2 /nobreak >nul
 
-:: === Step 3: Start fresh server ===
+:: === Step 3: Start fresh server with proxy ===
 echo [3/3] Starting OpenCode server on port %OC_PORT%...
+set "HTTP_PROXY=http://127.0.0.1:8888"
+set "HTTPS_PROXY=http://127.0.0.1:8888"
+set "NO_PROXY=127.0.0.1,localhost"
 start /min "OpenCode Server" cmd /c "opencode serve --port %OC_PORT% --hostname 127.0.0.1"
 echo [3] opencode serve started >> "%LOG%"
 

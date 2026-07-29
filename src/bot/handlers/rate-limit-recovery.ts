@@ -64,7 +64,9 @@ export function isRateLimitError(error: unknown): boolean {
     normalized.includes("too many requests") ||
     normalized.includes("quota exceeded") ||
     normalized.includes("requests limit") ||
-    normalized.includes("retry after")
+    normalized.includes("retry after") ||
+    normalized.includes("free usage") ||
+    normalized.includes("subscribe to go")
   );
 }
 

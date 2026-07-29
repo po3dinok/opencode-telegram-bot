@@ -155,6 +155,7 @@ export function registerMessageRouter(bot: Bot<Context>, deps: MessageRouterDeps
 
   bot.on("message:text", async (ctx) => {
     const text = ctx.message?.text;
+    logger.info(`[TRACE] Main text handler entered: chatId=${ctx.chat?.id}, text="${(text ?? "").slice(0, 100)}", hasText=${!!text}`);
     if (!text) {
       return;
     }
@@ -162,6 +163,7 @@ export function registerMessageRouter(bot: Bot<Context>, deps: MessageRouterDeps
     deps.setTelegramContext(bot, ctx.chat.id);
 
     if (text.startsWith("/")) {
+      logger.info(`[TRACE] Main text handler: skipping command: "${text.slice(0, 50)}"`);
       return;
     }
 

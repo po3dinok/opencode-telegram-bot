@@ -1,2 +1,9 @@
-[09.07.2026 11:58:33,95] === START === 
-[2] opencode serve started 
+[28.07.2026 17:38:29,31] === START === 
+
+> @grinev/opencode-telegram-bot@0.22.2 build
+> tsc
+
+[2] Build OK 
+"pm2" не является внутренней или внешней
+командой, исполняемой программой или пакетным файлом.
+[3] PM2 START FAILED 

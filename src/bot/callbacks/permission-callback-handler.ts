@@ -119,9 +119,22 @@ async function handlePermissionReply(
         directory,
         reply,
       }),
-    onSuccess: ({ error }) => {
-      if (error) {
-        logger.error("[PermissionHandler] Failed to send permission reply:", error);
+    onSuccess: (result) => {
+      const responseError = (result as { error?: unknown }).error;
+      if (responseError) {
+        if (typeof responseError === "object" && responseError !== null) {
+          const err = responseError as Record<string, unknown>;
+          const isRace =
+            err._tag === "PermissionNotFoundError" ||
+            err.name === "NotFoundError" ||
+            (typeof err._tag === "string" && err._tag.endsWith("NotFoundError")) ||
+            (typeof err.message === "string" && err.message.toLowerCase().includes("not found"));
+          if (isRace) {
+            logger.debug("[PermissionHandler] Permission already resolved (race):", responseError);
+            return;
+          }
+        }
+        logger.error("[PermissionHandler] Failed to send permission reply:", responseError);
         if (ctx.api && chatId) {
           void ctx.api.sendMessage(chatId, t("permission.send_reply_error")).catch(() => {});
         }

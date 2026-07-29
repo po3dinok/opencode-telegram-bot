@@ -1,17 +1,17 @@
 @echo off
-title OpenCode Stack (PM2 managed)
+title OpenCode Stack
 
 setlocal enabledelayedexpansion
 
 :: Working directory
 set "PROJECT_DIR=C:\Users\Student\Desktop\opencode-telegram-bot"
 set "OC_PORT=4097"
-
 set "LOG=%PROJECT_DIR%\start-opencode.log"
+
 echo [%date% %time%] === START === > "%LOG%"
 
 echo ========================================
-echo   OpenCode Stack (PM2 managed)
+echo   OpenCode Stack
 echo   Port: %OC_PORT%
 echo ========================================
 echo.
@@ -35,64 +35,61 @@ if not defined OPENCODE_SERVER_PASSWORD (
     set "OPENCODE_SERVER_PASSWORD=07068ea9-b329-41b9-b430-f3dd01aef158"
 )
 
-:: === CLEANUP ===
-echo [1/4] Cleaning up...
-
-:: Delete stale pinned session state
-if exist "%APPDATA%\opencode-telegram-bot\pinned-state.json" (
-    del /f "%APPDATA%\opencode-telegram-bot\pinned-state.json"
-    echo       Deleted stale pinned session state
-)
-
-:: Stop any previously PM2-managed instances of our apps
-echo       Stopping old PM2 instances...
-call pm2 delete opencode-serve opencode-bot 2>nul
-
 :: === BUILD ===
-echo [2/4] Building Telegram bot...
+echo [1/3] Building Telegram bot...
 call npm run build >> "%LOG%" 2>&1
 if errorlevel 1 (
     echo [ERROR] Build failed. See %LOG% for details.
-    echo [2] BUILD FAILED >> "%LOG%"
+    echo [1] BUILD FAILED >> "%LOG%"
     goto :end
 )
-echo [2] Build OK >> "%LOG%"
+echo [1] Build OK >> "%LOG%"
 
-:: === START via PM2 ===
-echo [3/4] Starting processes via PM2...
-call pm2 start ecosystem.config.cjs >> "%LOG%" 2>&1
-if errorlevel 1 (
-    echo [ERROR] PM2 start failed. See %LOG% for details.
-    echo [3] PM2 START FAILED >> "%LOG%"
-    goto :end
+:: === CLEANUP old server ===
+echo [2/3] Stopping old OpenCode server...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr "LISTENING" ^| findstr "127.0.0.1:%OC_PORT%"') do (
+    taskkill /f /pid %%a >nul 2>&1
+    echo [2] Killed PID %%a on port %OC_PORT% >> "%LOG%"
 )
-echo [3] PM2 started >> "%LOG%"
+timeout /t 2 /nobreak >nul
 
-:: Save PM2 process list so pm2 resurrect works after reboot
-echo [4/4] Saving PM2 process list...
-call pm2 save >> "%LOG%" 2>&1
+:: === START OpenCode server ===
+echo [3/3] Starting OpenCode server with proxy...
+start "OpenCode Server" /min cmd /c "opencode serve --port %OC_PORT% --hostname 127.0.0.1"
+echo [3] opencode serve started >> "%LOG%"
+
+:: Wait for health check
+set "WAIT=0"
+:check
+timeout /t 2 /nobreak >nul
+curl.exe -s --connect-timeout 2 http://127.0.0.1:%OC_PORT%/api/health >nul 2>&1
 if errorlevel 1 (
-    echo [WARNING] pm2 save failed (might need admin). PM2 will not auto-restart on reboot.
-    echo [4] PM2 SAVE FAILED >> "%LOG%"
+    set /a WAIT+=1
+    if !WAIT! lss 15 goto check
+    echo [3] SERVER NOT READY >> "%LOG%"
+    echo Server did not start after 30s.
 ) else (
-    echo [4] PM2 saved >> "%LOG%"
+    echo [%date% %time%] Server is healthy >> "%LOG%"
+    echo Server is healthy on port %OC_PORT%.
+)
+
+:: === NSSM service ===
+sc query OpenCodeBot >nul 2>&1
+if errorlevel 1 (
+    echo Bot service not installed. Run start-service.bat first.
+) else (
+    echo Bot service OpenCodeBot exists.
+    echo Start with: net start OpenCodeBot
 )
 
 echo.
 echo ========================================
-echo   All services are running under PM2!
+echo   Stack is ready!
 echo ========================================
-echo.
-echo   Commands:
-echo     pm2 status              — view all processes
-echo     pm2 logs                — tail logs
-echo     pm2 stop opencode-bot   — stop bot only
-echo     pm2 restart all         — restart everything
-echo     pm2 save                — save current process list
 echo.
 echo   Server: http://127.0.0.1:%OC_PORT%
 echo   Bot:    @dgejfeshvjebuh_bot
-echo   PM2:    auto-restarts on crash; starts on Windows login
+echo   NSSM:   net start/stop OpenCodeBot
 echo.
 
 :end
