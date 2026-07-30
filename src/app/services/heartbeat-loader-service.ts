@@ -11,12 +11,13 @@ import {
   removeScheduledTask,
 } from "../stores/scheduled-task-store.js";
 import { scheduledTaskRuntime } from "./scheduled-task-runtime-service.js";
-import { getCurrentProject } from "../stores/settings-store.js";
 import { getStoredModel } from "./model-selection-service.js";
 import { createScheduledTaskModel, type ParsedTaskSchedule, type ScheduledTask } from "../types/scheduled-task.js";
 
 const HEARTBEAT_FILENAME = "HEARTBEAT.md";
 const HEARTBEAT_TASK_ID_PREFIX = "heartbeat-";
+const HEARTBEAT_PROJECT_ID = "heartbeat";
+const HEARTBEAT_PROJECT_NAME = "Heartbeat";
 
 interface HeartbeatEntry {
   scheduleText: string;
@@ -175,15 +176,15 @@ export async function loadHeartbeatSchedule(): Promise<void> {
     return;
   }
 
-  // 3. Verify project context
-  const currentProject = getCurrentProject();
-  if (!currentProject) {
-    logger.warn("[HeartbeatLoader] No project selected, cannot register HEARTBEAT tasks");
-    return;
-  }
+  // 3. Use dedicated heartbeat project (independent of current user project)
+  const heartbeatProject = {
+    id: HEARTBEAT_PROJECT_ID,
+    worktree: os.homedir(),
+    name: HEARTBEAT_PROJECT_NAME,
+  };
 
   logger.info(
-    `[HeartbeatLoader] Found ${entries.length} entries in HEARTBEAT.md for project ${currentProject.id}`,
+    `[HeartbeatLoader] Found ${entries.length} entries in HEARTBEAT.md (project: ${heartbeatProject.id})`,
   );
 
   // 4. Build index of existing heartbeat tasks
@@ -218,16 +219,16 @@ export async function loadHeartbeatSchedule(): Promise<void> {
       continue;
     }
 
-    // Parse schedule via OpenCode LLM
+    // Parse schedule (new regex fallback handles it locally most of the time)
     try {
       const parsedSchedule = await parseTaskSchedule(
         entry.scheduleText,
-        currentProject.worktree,
+        heartbeatProject.worktree,
       );
       const task = buildTask(
         entry,
-        currentProject.id,
-        currentProject.worktree,
+        heartbeatProject.id,
+        heartbeatProject.worktree,
         parsedSchedule,
       );
 

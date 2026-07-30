@@ -11,7 +11,8 @@ import { abortCurrentSessionHeadless } from "../bot/commands/abort-command.js";
 import { opencodeReadyLifecycle } from "../opencode/ready-lifecycle.js";
 import { logger } from "../utils/logger.js";
 import { safeBackgroundTask } from "../utils/safe-background-task.js";
-import { withTelegramRateLimitRetry } from "../utils/telegram-rate-limit-retry.js";
+import { isTransientNetworkError, withTelegramRateLimitRetry } from "../utils/telegram-rate-limit-retry.js";
+import { onProxyError, resetProxyErrors } from "./proxy-recovery.js";
 import { registerCallbackRouter } from "./callbacks/callback-router.js";
 import { authMiddleware } from "./middleware/auth.js";
 import { interactionGuardMiddleware } from "./middleware/interaction-guard.js";
@@ -26,6 +27,8 @@ import {
 } from "./services/event-subscription-service.js";
 import { createAttachPresentation } from "./services/attach-presentation.js";
 import { createTelegramBotOptions } from "./telegram-client-options.js";
+import { startHealthChecks, stopHealthChecks } from "./heartbeat-checks.js";
+import { startKbWatcher, stopKbWatcher } from "./kb-watcher.js";
 
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let unsubscribeReadyRestore: (() => void) | null = null;
@@ -88,14 +91,36 @@ export function createBot(): Bot<Context> {
       const timeSinceLast = now - lastGetUpdatesTime;
       logger.debug(`[Bot API] getUpdates called (${timeSinceLast}ms since last)`);
       lastGetUpdatesTime = now;
-      return prev(method, payload, signal);
+
+      try {
+        const result = await prev(method, payload, signal);
+        resetProxyErrors();
+        return result;
+      } catch (error) {
+        if (isTransientNetworkError(error)) {
+          onProxyError();
+        }
+        throw error;
+      }
     }
 
     if (method === "sendMessage") {
       logger.debug(`[Bot API] sendMessage to chat ${(payload as { chat_id?: number }).chat_id}`);
     }
 
-    return withTelegramRateLimitRetry(() => prev(method, payload, signal), {
+    return withTelegramRateLimitRetry(async () => {
+      try {
+        const result = await prev(method, payload, signal);
+        // Successful API call — proxy is working again
+        resetProxyErrors();
+        return result;
+      } catch (error) {
+        if (isTransientNetworkError(error)) {
+          onProxyError();
+        }
+        throw error;
+      }
+    }, {
       maxRetries: 5,
       onRetry: ({ attempt, retryAfterMs, error }) => {
         logger.warn(
@@ -166,6 +191,9 @@ export function createBot(): Bot<Context> {
     }
   });
 
+  startHealthChecks();
+  startKbWatcher();
+
   return bot;
 }
 
@@ -173,6 +201,8 @@ export function cleanupBotRuntime(reason: string): void {
   unsubscribeReadyRestore?.();
   unsubscribeReadyRestore = null;
   eventSubscriptionService.cleanup(reason);
+  stopHealthChecks();
+  stopKbWatcher();
 
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);

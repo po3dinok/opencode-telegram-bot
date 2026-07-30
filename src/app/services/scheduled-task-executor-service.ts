@@ -18,8 +18,7 @@ const COMPLETED_EMPTY_RESULT_RECHECK_INTERVAL_MS = 500;
 const MAX_COMPLETED_EMPTY_RESULT_RECHECKS = 3;
 const MODELS_DOCS_URL = "https://opencode.ai/docs/config/#models";
 const EXECUTION_TIMEOUT_ERROR_PREFIX = "Scheduled task exceeded bot execution timeout";
-const INTERACTIVE_PERMISSION_REJECT_MESSAGE =
-  "Scheduled task cannot continue because it requires interactive permission.";
+
 
 type InteractiveRequestKind = "question" | "permission";
 
@@ -316,12 +315,14 @@ async function loadPendingInteractiveRequest(
   return null;
 }
 
-async function rejectInteractiveRequest(
+async function autoApproveOrRejectInteractiveRequest(
   request: PendingInteractiveRequest,
   directory: string,
-): Promise<void> {
+): Promise<boolean> {
+  // Returns true if handled (approved or rejected), false on error
   try {
     if (request.kind === "question") {
+      // Questions need user input — reject them
       const { error } = await opencodeClient.question.reject({
         requestID: request.request.id,
         directory,
@@ -334,48 +335,39 @@ async function rejectInteractiveRequest(
         );
       }
 
-      return;
+      return true;
     }
+
+    // Permissions — auto-approve once so the scheduled task can proceed
+    logger.info(
+      `[ScheduledTaskExecutor] Auto-approving permission (once): ${request.request.permission ?? "unknown"}, patterns: ${request.request.patterns?.join(", ") ?? "none"}`,
+    );
 
     const { error } = await opencodeClient.permission.reply({
       requestID: request.request.id,
       directory,
-      reply: "reject",
-      message: INTERACTIVE_PERMISSION_REJECT_MESSAGE,
+      reply: "once",
     });
 
     if (error) {
       logger.warn(
-        `[ScheduledTaskExecutor] Failed to reject pending permission: requestId=${request.request.id}`,
+        `[ScheduledTaskExecutor] Failed to auto-approve permission: requestId=${request.request.id}`,
         error,
       );
+      return false;
     }
+
+    return true;
   } catch (error) {
     logger.warn(
-      `[ScheduledTaskExecutor] Failed to reject pending interactive request: requestId=${request.request.id}`,
+      `[ScheduledTaskExecutor] Failed to handle interactive request: requestId=${request.request.id}`,
       error,
     );
+    return false;
   }
 }
 
-async function abortScheduledTaskSession(sessionId: string, directory: string): Promise<void> {
-  try {
-    const { error } = await opencodeClient.session.abort({ sessionID: sessionId, directory });
-    if (error) {
-      logger.warn(
-        `[ScheduledTaskExecutor] Failed to abort interactive scheduled task session: sessionId=${sessionId}`,
-        error,
-      );
-    }
-  } catch (error) {
-    logger.warn(
-      `[ScheduledTaskExecutor] Failed to abort interactive scheduled task session: sessionId=${sessionId}`,
-      error,
-    );
-  }
-}
-
-async function failIfInteractiveRequest(
+async function handleInteractiveRequest(
   taskId: string,
   sessionId: string,
   directory: string,
@@ -385,7 +377,7 @@ async function failIfInteractiveRequest(
     return;
   }
 
-  logger.warn("[ScheduledTaskExecutor] Scheduled task requested interactive action", {
+  logger.info("[ScheduledTaskExecutor] Scheduled task triggered interactive action — auto-handling", {
     taskId,
     sessionId,
     directory,
@@ -399,9 +391,14 @@ async function failIfInteractiveRequest(
         }),
   });
 
-  await rejectInteractiveRequest(interactiveRequest, directory);
-  await abortScheduledTaskSession(sessionId, directory);
-  throw new ScheduledTaskInteractiveRequestError(interactiveRequest.kind);
+  if (interactiveRequest.kind === "question") {
+    // Questions require user input — reject and fail
+    await autoApproveOrRejectInteractiveRequest(interactiveRequest, directory);
+    throw new ScheduledTaskInteractiveRequestError(interactiveRequest.kind);
+  }
+
+  // Permissions — auto-approve and continue
+  await autoApproveOrRejectInteractiveRequest(interactiveRequest, directory);
 }
 
 async function loadAssistantResult(
@@ -437,7 +434,7 @@ async function waitForScheduledTaskResult(
       throw new Error(createExecutionTimeoutMessage());
     }
 
-    await failIfInteractiveRequest(taskId, sessionId, directory);
+    await handleInteractiveRequest(taskId, sessionId, directory);
 
     const assistantResult = await loadAssistantResult(sessionId, directory);
 

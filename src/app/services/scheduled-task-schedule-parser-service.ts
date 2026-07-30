@@ -5,6 +5,7 @@ import {
   registerScheduledTaskSessionIgnore,
 } from "./scheduled-task-session-ignore-service.js";
 import type { ParsedTaskSchedule } from "../types/scheduled-task.js";
+import { computeNextCronRunAt } from "./scheduled-task-next-run-service.js";
 
 const SCHEDULE_PARSE_SESSION_TITLE = "Scheduled task schedule parser";
 
@@ -154,6 +155,200 @@ function buildSchedulePrompt(scheduleText: string, timezone: string): string {
   ].join("\n");
 }
 
+// ─── Simple schedule patterns (no LLM needed) ──────────────────────────
+
+// Days-of-week map for cron dayOfWeek field.
+const DAY_OF_WEEK_MAP: Record<string, number> = {
+  sunday: 0,
+  sun: 0,
+  monday: 1,
+  mon: 1,
+  tuesday: 2,
+  tue: 2,
+  wednesday: 3,
+  wed: 3,
+  thursday: 4,
+  thu: 4,
+  friday: 5,
+  fri: 5,
+  saturday: 6,
+  sat: 6,
+};
+
+/**
+ * Parse a 12‑ or 24‑hour time string into hours and minutes.
+ * Returns null on failure.
+ *
+ * Examples: "9:00 AM" → { h: 9, m: 0 }, "18:30" → { h: 18, m: 30 },
+ *           "7:45 pm" → { h: 19, m: 45 }, "9:00" → { h: 9, m: 0 }.
+ */
+function parseTime(text: string): { h: number; m: number } | null {
+  const trimmed = text.trim();
+
+  // 12‑hour with AM/PM
+  const ampmMatch = trimmed.match(
+    /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i,
+  );
+  if (ampmMatch) {
+    let h = Number.parseInt(ampmMatch[1], 10);
+    const m = Number.parseInt(ampmMatch[2], 10);
+    const mer = ampmMatch[3].toUpperCase();
+    if (h < 1 || h > 12 || m < 0 || m > 59) return null;
+    if (mer === "PM" && h !== 12) h += 12;
+    if (mer === "AM" && h === 12) h = 0;
+    return { h, m };
+  }
+
+  // 24‑hour
+  const h24Match = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (h24Match) {
+    const h = Number.parseInt(h24Match[1], 10);
+    const m = Number.parseInt(h24Match[2], 10);
+    if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+    return { h, m };
+  }
+
+  return null;
+}
+
+/**
+ * Build a short summary for a cron schedule so the user sees something
+ * meaningful in the UI (same language as the schedule text).
+ */
+function buildSimpleSummary(scheduleText: string): string {
+  return `Heartbeat: ${scheduleText}`;
+}
+
+/**
+ * Try to parse common schedule patterns without calling the OpenCode LLM.
+ * Returns a ParsedTaskSchedule on success, or null if the text is not
+ * recognised.
+ *
+ * Supported patterns:
+ *   - "Every N minutes" / "Every N hours"
+ *   - "H:MM AM/PM" / "H:MM"                     (daily)
+ *   - "Every day at H:MM AM/PM"
+ *   - "Every {day-name} H:MM AM/PM"
+ *   - "Every {day-name} at H:MM AM/PM"
+ */
+function tryParseSimpleSchedule(
+  scheduleText: string,
+  timezone: string,
+): ParsedTaskSchedule | null {
+  const trimmed = scheduleText.trim();
+
+  // ── 1. "Every N minutes" ───────────────────────────────────────────
+  {
+    const m = trimmed.match(/^every\s+(\d+)\s+minutes?\s*$/i);
+    if (m) {
+      const n = Number.parseInt(m[1], 10);
+      if (n < 1) return null;
+      const cron = `*/${n} * * * *`;
+      const summary = buildSimpleSummary(trimmed);
+      try {
+        const nextRunAt = computeNextCronRunAt(cron, timezone);
+        return { kind: "cron", cron, timezone, summary, nextRunAt };
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  // ── 2. "Every N hours" ─────────────────────────────────────────────
+  {
+    const m = trimmed.match(/^every\s+(\d+)\s+hours?\s*$/i);
+    if (m) {
+      const n = Number.parseInt(m[1], 10);
+      if (n < 1) return null;
+      const cron = `0 */${n} * * *`;
+      const summary = buildSimpleSummary(trimmed);
+      try {
+        const nextRunAt = computeNextCronRunAt(cron, timezone);
+        return { kind: "cron", cron, timezone, summary, nextRunAt };
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  // ── 3. "Every {day-name} [at] H:MM …" (weekly) ────────────────────
+  {
+    const m = trimmed.match(
+      /^every\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tue|wed|thu|fri|sat)\s+(?:at\s+)?(.+)$/i,
+    );
+    if (m) {
+      const dayName = m[1].toLowerCase();
+      const dow = DAY_OF_WEEK_MAP[dayName];
+      if (dow === undefined) return null;
+      const time = parseTime(m[2]);
+      if (!time) return null;
+      const cron = `${time.m} ${time.h} * * ${dow}`;
+      const summary = buildSimpleSummary(trimmed);
+      try {
+        const nextRunAt = computeNextCronRunAt(cron, timezone);
+        return { kind: "cron", cron, timezone, summary, nextRunAt };
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  // ── 4. "Every day at H:MM …" (daily) ──────────────────────────────
+  {
+    const m = trimmed.match(
+      /^every\s+day\s+(?:at\s+)?(.+)$/i,
+    );
+    if (m) {
+      const time = parseTime(m[1]);
+      if (!time) return null;
+      const cron = `${time.m} ${time.h} * * *`;
+      const summary = buildSimpleSummary(trimmed);
+      try {
+        const nextRunAt = computeNextCronRunAt(cron, timezone);
+        return { kind: "cron", cron, timezone, summary, nextRunAt };
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  // ── 5. Standalone time "H:MM …" (daily) ───────────────────────────
+  {
+    // Only match if the entire text is a time — no extra words.
+    const time = parseTime(trimmed);
+    if (time) {
+      const cron = `${time.m} ${time.h} * * *`;
+      const summary = buildSimpleSummary(trimmed);
+      try {
+        const nextRunAt = computeNextCronRunAt(cron, timezone);
+        return { kind: "cron", cron, timezone, summary, nextRunAt };
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  // ── 6. "Every N days" ──────────────────────────────────────────────
+  {
+    const m = trimmed.match(/^every\s+(\d+)\s+days?\s*$/i);
+    if (m) {
+      const n = Number.parseInt(m[1], 10);
+      if (n < 1) return null;
+      // Every-N-days via day-of-month step (1, 1+N, 1+2N …).
+      const cron = `0 0 */${n} * *`;
+      const summary = buildSimpleSummary(trimmed);
+      try {
+        const nextRunAt = computeNextCronRunAt(cron, timezone);
+        return { kind: "cron", cron, timezone, summary, nextRunAt };
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  return null;
+}
+
 export async function parseTaskSchedule(
   scheduleText: string,
   directory: string,
@@ -169,11 +364,22 @@ export async function parseTaskSchedule(
   }
 
   const timezone = getLocalTimezone();
+
+  // Try simple patterns first — no LLM needed.
+  const simple = tryParseSimpleSchedule(trimmedScheduleText, timezone);
+  if (simple) {
+    const cronExpr = simple.kind === "cron" ? simple.cron : "once";
+    logger.debug(
+      `[ScheduledTaskScheduleParser] Simple schedule match: "${trimmedScheduleText}" → ${cronExpr}`,
+    );
+    return simple;
+  }
+
   let sessionId: string | null = null;
 
   try {
     logger.debug(
-      `[ScheduledTaskScheduleParser] Parsing schedule: directory=${trimmedDirectory}, textLength=${trimmedScheduleText.length}`,
+      `[ScheduledTaskScheduleParser] Parsing schedule via LLM: directory=${trimmedDirectory}, textLength=${trimmedScheduleText.length}`,
     );
     await cleanupScheduledTaskSessionIgnores();
 

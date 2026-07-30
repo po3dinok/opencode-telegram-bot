@@ -19,6 +19,7 @@ const TOR_PASSWORD = "opencode123";
 const IDENTITY_CHANGE_WAIT_MS = 10_000;
 const MAX_RETRIES = 3;
 const OC_PORT = 4097;
+const DELETE_PROGRESS_AFTER_MS = 3_000;
 
 /**
  * Send one or more commands to Tor control port on a single TCP connection.
@@ -207,21 +208,48 @@ async function startFreshServer(): Promise<boolean> {
 /**
  * Execute the full id-change sequence (Tor NEWNYM + server restart).
  *
- * @param sendMessage — callback to deliver user-facing messages (e.g. ctx.reply or bot.api.sendMessage)
+ * @param sendMessage   — callback to deliver user-facing messages (e.g. ctx.reply or bot.api.sendMessage).
+ *                        Should return the message_id so progress messages can be auto‑deleted.
+ * @param deleteMessage — optional callback to delete a previously sent message by its id.
+ *                        When provided, all progress messages (except the final ✅) are deleted
+ *                        3 s after a successful completion.
  */
 export async function executeIdChange(
-  sendMessage: (text: string) => Promise<unknown>,
+  sendMessage: (text: string) => Promise<number | undefined>,
+  deleteMessage?: (messageId: number) => Promise<void>,
 ): Promise<void> {
+  const progressMessageIds: number[] = [];
+  const track = async (text: string): Promise<void> => {
+    const mid = await sendMessage(text);
+    if (mid !== undefined) {
+      progressMessageIds.push(mid);
+    }
+  };
+
+  const scheduleDeleteProgress = (): void => {
+    if (!deleteMessage || progressMessageIds.length === 0) return;
+    const ids = [...progressMessageIds];
+    setTimeout(async () => {
+      for (const mid of ids) {
+        try {
+          await deleteMessage(mid);
+        } catch {
+          // Best effort — ignore deletion failures.
+        }
+      }
+    }, DELETE_PROGRESS_AFTER_MS);
+  };
+
   try {
-    await sendMessage("🔄 Меняю IP и перезапускаю сервер...");
+    await track("🔄 Меняю IP и перезапускаю сервер...");
 
     // Step 1: Get current IP and show it to the user
     const oldIP = await getCurrentIP();
     if (oldIP) {
-      await sendMessage(`🌐 Текущий IP: \`${oldIP}\``);
+      await track(`🌐 Текущий IP: \`${oldIP}\``);
       logger.info(`[ID] Current IP: ${oldIP}`);
     } else {
-      await sendMessage("⚠️ Не удалось определить текущий IP");
+      await track("⚠️ Не удалось определить текущий IP");
       logger.warn("[ID] Could not determine current IP — will try NEWNYM once anyway");
     }
 
@@ -238,12 +266,12 @@ export async function executeIdChange(
       );
 
       if (!statusLines[0]?.startsWith("250")) {
-        await sendMessage("⚠️ Ошибка авторизации в Tor");
+        await track("⚠️ Ошибка авторизации в Tor");
         logger.error(`[ID] Tor auth failed: ${statusLines[0]}`);
         return;
       }
       if (!statusLines[1]?.startsWith("250")) {
-        await sendMessage("⚠️ Ошибка смены личности Tor");
+        await track("⚠️ Ошибка смены личности Tor");
         return;
       }
 
@@ -269,7 +297,7 @@ export async function executeIdChange(
     const started = await startFreshServer();
 
     if (!started) {
-      await sendMessage("⚠️ IP изменён, но сервер не запустился. Запусти вручную.");
+      await track("⚠️ IP изменён, но сервер не запустился. Запусти вручную.");
       logger.error("[ID] Server failed to start after restart");
       return;
     }
@@ -281,6 +309,9 @@ export async function executeIdChange(
       const displayIP = newIP ?? oldIP ?? "недоступен";
       await sendMessage(`✅ Сервер перезапущен. IP: \`${displayIP}\` (не изменился)`);
     }
+
+    // On full success, delete all progress messages after a short delay.
+    scheduleDeleteProgress();
   } catch (err) {
     logger.error("[ID] Error:", err);
     await sendMessage(t("id.error"));
@@ -291,5 +322,16 @@ export async function executeIdChange(
  * Command handler for /id — change Tor identity + restart OpenCode server.
  */
 export async function idCommand(ctx: CommandContext<Context>): Promise<void> {
-  await executeIdChange((text) => ctx.reply(text));
+  const chatId = ctx.chat?.id;
+  await executeIdChange(
+    async (text) => {
+      const msg = await ctx.reply(text);
+      return msg?.message_id;
+    },
+    chatId
+      ? async (messageId) => {
+          await ctx.api.deleteMessage(chatId, messageId).catch(() => {});
+        }
+      : undefined,
+  );
 }

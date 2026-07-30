@@ -88,7 +88,7 @@ function getErrorMessage(error: unknown): string {
  * (proxy drop, DNS failure, connection reset, socket timeout, etc.)
  * that may succeed on retry once connectivity is restored.
  */
-function isTransientNetworkError(error: unknown): boolean {
+export function isTransientNetworkError(error: unknown): boolean {
   const message = getErrorMessage(error).toLowerCase();
 
   // grammY/Telegram-specific network failure pattern:

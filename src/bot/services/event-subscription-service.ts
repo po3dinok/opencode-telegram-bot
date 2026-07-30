@@ -28,6 +28,7 @@ import { logger } from "../../utils/logger.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { abortCurrentSessionHeadless } from "../commands/abort-command.js";
 import { executeIdChange } from "../commands/id-command.js";
+import { triggerProxyRecovery } from "../proxy-recovery.js";
 import { pinnedMessageManager } from "../pinned/pinned-message-manager.js";
 import { keyboardManager } from "../keyboards/keyboard-manager.js";
 import {
@@ -102,6 +103,13 @@ const TEMP_DIR = path.join(__dirname, "..", "..", ".tmp");
 
 function isCompactProgressMode(): boolean {
   return getCompactOutputMode();
+}
+
+/** Check if the error message indicates a network/connection failure (proxy down, etc.). */
+function isConnectionError(message: string): boolean {
+  return /\b(Cannot connect to API|Unable to connect|ECONNREFUSED|ECONNRESET|socket hang up|ETIMEDOUT|getaddrinfo ENOTFOUND|connect ETIMEDOUT|network (error|unreachable)|ENETUNREACH|EHOSTUNREACH)\b/i.test(
+    message,
+  );
 }
 
 type EventStreamItem = {
@@ -1097,6 +1105,26 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         return;
       }
 
+      // Detect network/connection errors (proxy offline, etc.) — recoverable by IP rotation
+      if (isConnectionError(normalizedMessage)) {
+        logger.warn(
+          `[Bot] Connection error detected in session.error: ${sessionId} message="${normalizedMessage}"`,
+        );
+
+        await this.botInstance.api
+          .sendMessage(this.chatIdInstance, "⚠️ Проблема с подключением к API. Меняю IP...")
+          .catch(() => {});
+
+        // Trigger proxy recovery (NEWNYM only, no server restart)
+        triggerProxyRecovery().catch((err) => {
+          logger.error("[Bot] triggerProxyRecovery failed:", err);
+        });
+
+        foregroundSessionState.markIdle(sessionId);
+        await scheduledTaskRuntime.flushDeferredDeliveries();
+        return;
+      }
+
       // Detect free/exceeded usage limits — show a specific message
       const isFreeLimitError =
         /free usage|limit exceeded|subscribe to go/i.test(normalizedMessage);
@@ -1184,6 +1212,20 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       if (isCompactProgressMode()) {
         this.compactProgressStreamer.updateActivity(sessionId, t("progress.compact.retrying"));
 
+        // Check for network/connection errors first — recoverable by IP rotation
+        if (isConnectionError(normalizedMessage)) {
+          logger.warn(
+            `[Bot] Connection error during retry (compact): session=${sessionId}, message="${normalizedMessage}"`,
+          );
+          await this.botInstance.api
+            .sendMessage(this.chatIdInstance, "⚠️ Проблема с подключением к API. Меняю IP...")
+            .catch(() => {});
+          triggerProxyRecovery().catch((err) => {
+            logger.error("[Bot] triggerProxyRecovery failed:", err);
+          });
+          return;
+        }
+
         // Check for free/exceeded limits and notify additionally.
         const isFreeLimit =
           /free usage|limit exceeded|subscribe to go/i.test(normalizedMessage);
@@ -1210,6 +1252,22 @@ class EventSubscriptionService implements BotEventSubscriptionService {
           return;
         }
 
+        return;
+      }
+
+      // Check for network/connection errors first — recoverable by IP rotation
+      if (isConnectionError(normalizedMessage)) {
+        logger.warn(
+          `[Bot] Connection error during retry: session=${sessionId}, message="${normalizedMessage}"`,
+        );
+        this.toolCallStreamer.replaceByPrefix(
+          sessionId,
+          SESSION_RETRY_PREFIX,
+          "⚠️ Проблема с подключением к API. Меняю IP...",
+        );
+        triggerProxyRecovery().catch((err) => {
+          logger.error("[Bot] triggerProxyRecovery failed:", err);
+        });
         return;
       }
 
@@ -1794,12 +1852,21 @@ class EventSubscriptionService implements BotEventSubscriptionService {
    * agent/model to avoid any "new chat" UI.
    */
   private scheduleAutoRecovery(context: "retry_compact" | "retry" | "session_error"): void {
-    const sendMessage = async (text: string) => {
-      if (!this.botInstance || !this.chatIdInstance) return;
-      await this.botInstance.api.sendMessage(this.chatIdInstance, text).catch((err) => {
+    const sendMessage = async (text: string): Promise<number | undefined> => {
+      if (!this.botInstance || !this.chatIdInstance) return undefined;
+      const msg = await this.botInstance.api.sendMessage(this.chatIdInstance, text).catch((err) => {
         logger.error("[AutoRecovery] Failed to send message:", err);
+        return undefined;
       });
+      return msg?.message_id;
     };
+    const chatId = this.chatIdInstance;
+    const deleteMessage = chatId
+      ? async (messageId: number): Promise<void> => {
+          if (!this.botInstance) return;
+          await this.botInstance.api.deleteMessage(chatId, messageId).catch(() => {});
+        }
+      : undefined;
 
     safeBackgroundTask({
       taskName: `auto_recovery_${context}`,
@@ -1810,7 +1877,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         }
 
         logger.info("[AutoRecovery] Running ID change...");
-        await executeIdChange(sendMessage);
+        await executeIdChange(sendMessage, deleteMessage);
 
         // Silently re-send the last user prompt (no UI, no new-chat flow)
         const promptText = getLastPromptText();
