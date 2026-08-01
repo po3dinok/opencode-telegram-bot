@@ -13,16 +13,24 @@ interface WatchTarget {
 const WATCH_TARGETS: WatchTarget[] = [
   { name: "kb", dir: "C:\\Users\\Student\\Knowledge-Base" },
   { name: "sessions", dir: "C:\\Users\\Student\\Knowledge-Base-Sessions" },
-  { name: "book-registry", dir: "C:\\Users\\Student\\Desktop\\Научная работа\\Реестр книг" },
+  { name: "book-registry", dir: "C:\\Users\\Student\\Desktop\\Научная работа\\НИР\\реестр\\Реестр книг" },
 ];
 
 const DEBOUNCE_MS = 5_000;
 const EMBED_SCRIPT = "C:\\Users\\Student\\.opencode\\scripts\\qmd\\qmd-embed-mxbai.py";
+const SESSION_EXPORT_SCRIPT = "C:\\Users\\Student\\.agents\\skills\\session-export\\export_session.py";
+const SESSION_EXPORT_INTERVAL_MS = 15 * 60 * 1000; // раз в 15 минут (как в kb-watchdog.py)
+
+// Full paths — the bot process PATH does NOT include the npm dir or Python,
+// so bare "qmd"/"python" fail with spawn ENOENT (promoted tooling.qmd-update-winerror-file-not-found).
+const QMD_BIN = "C:\\Users\\Student\\AppData\\Roaming\\npm\\qmd.cmd";
+const PYTHON_BIN = "C:\\Program Files\\Python310\\python.exe";
 
 // ── State ────────────────────────────────────────────────────────────
 
 let watchers: fs.FSWatcher[] = [];
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let sessionExportTimer: ReturnType<typeof setInterval> | null = null;
 let dirtyCollections = new Set<string>();
 let running = false;
 
@@ -66,6 +74,20 @@ function scheduleUpdate(collectionName: string): void {
   }, DEBOUNCE_MS);
 }
 
+// Экспорт завершённых сессий opencode.db → Knowledge-Base-Sessions/
+// (перенесено из kb-watchdog.py — уникальная функция python-вотчера)
+async function runSessionExport(): Promise<void> {
+  try {
+    logger.info("[KB Watcher]  session export...");
+    await execPromise(PYTHON_BIN, [SESSION_EXPORT_SCRIPT], {
+      cwd: path.dirname(SESSION_EXPORT_SCRIPT),
+      timeout: 120_000,
+    });
+  } catch (err) {
+    logger.error("[KB Watcher]  session export FAILED:", err);
+  }
+}
+
 // qmd update: tells search index about the new file
 // embed script: embeds the new segments (incremental — skips existing hashes)
 async function runUpdate(): Promise<void> {
@@ -89,6 +111,9 @@ async function runUpdate(): Promise<void> {
   logger.info(`[KB Watcher] Change detected in: ${collections.join(", ")}`);
 
   try {
+    // 0) session export (unified — replaces kb-watchdog.py)
+    await runSessionExport();
+
     // 1) qmd update for each changed collection
     for (const name of collections) {
       const target = WATCH_TARGETS.find((t) => t.name === name);
@@ -96,7 +121,8 @@ async function runUpdate(): Promise<void> {
 
       logger.info(`[KB Watcher]  qmd update -c ${name}...`);
       const before = Date.now();
-      await execPromise("qmd", ["update", "-c", name], {
+      // qmd.cmd is a .cmd shim — must go through cmd.exe /c on Windows
+      await execPromise("cmd.exe", ["/c", QMD_BIN, "update", "-c", name], {
         cwd: target.dir,
         timeout: 120_000,
       });
@@ -108,7 +134,7 @@ async function runUpdate(): Promise<void> {
     // 2) embed new segments (incremental by default)
     logger.info("[KB Watcher]  embed new chunks...");
     const before = Date.now();
-    await execPromise("python", [EMBED_SCRIPT], {
+    await execPromise(PYTHON_BIN, [EMBED_SCRIPT], {
       cwd: path.dirname(EMBED_SCRIPT),
       timeout: 600_000,
     });
@@ -179,6 +205,17 @@ export function startKbWatcher(): void {
   logger.info(
     `[KB Watcher] Started: ${watchers.length} targets, debounce ${DEBOUNCE_MS}ms`,
   );
+
+  // Periodic session export — replaces kb-watchdog.py's 15-min timer
+  if (sessionExportTimer) clearInterval(sessionExportTimer);
+  sessionExportTimer = setInterval(() => {
+    runSessionExport().catch((err) =>
+      logger.error("[KB Watcher] Periodic session export failed:", err),
+    );
+  }, SESSION_EXPORT_INTERVAL_MS);
+  logger.info(
+    `[KB Watcher] Session export timer set: every ${SESSION_EXPORT_INTERVAL_MS / 60_000} min`,
+  );
 }
 
 export function stopKbWatcher(): void {
@@ -194,6 +231,11 @@ export function stopKbWatcher(): void {
   if (debounceTimer) {
     clearTimeout(debounceTimer);
     debounceTimer = null;
+  }
+
+  if (sessionExportTimer) {
+    clearInterval(sessionExportTimer);
+    sessionExportTimer = null;
   }
 
   dirtyCollections.clear();
