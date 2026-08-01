@@ -31,6 +31,19 @@ run/
 settings.json
 .tmp/
 
+# Runtime state (меняются при каждом запуске бота)
+.bot-instance.lock
+bot.pid
+start-opencode.log
+
+# Incoming Telegram uploads
+_incoming/
+
+# Local AI tooling artifacts
+.playwright-mcp/
+.omo/
+backup/
+
 # Packaging artifacts
 *.tgz
 
