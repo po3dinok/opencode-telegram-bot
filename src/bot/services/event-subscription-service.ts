@@ -692,22 +692,12 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         return;
       }
 
-      // Compute stats for all subagents
-      const running = subagents.filter(
-        (s) => s.status === "running" || s.status === "pending",
-      ).length;
-      const completed = subagents.filter((s) => s.status === "completed").length;
-      const error = subagents.filter((s) => s.status === "error").length;
-
       // 1. Always update pinned message with full subagent info
       if (pinnedMessageManager.isInitialized()) {
         pinnedMessageManager.updateSubagentStats(subagents);
       }
 
-      // 2. Always update compact progress agent count
-      this.compactProgressStreamer.updateAgentCount(sessionId, running, completed, error);
-
-      // 3. Detect newly completed/errored subagents for notifications
+      // 2. Detect newly completed/errored subagents for notifications
       const newlyCompleted: string[] = [];
       const newlyErrored: Array<{ description: string; error: string }> = [];
 
@@ -728,12 +718,8 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         this.lastSubagentStatuses.set(subagent.cardId, subagent.status);
       }
 
-      // 4. Compact mode: update activity line with agent prefix and notify completions inline
+      // 3. Compact mode: subagent status is shown in the pinned message, no separate notifications
       if (isCompactProgressMode()) {
-        if (newlyCompleted.length > 0 || newlyErrored.length > 0) {
-          this.compactProgressStreamer.updateAgentActivity(sessionId);
-        }
-
         // Clean up terminal statuses from tracking after they've been shown
         for (const subagent of subagents) {
           if (subagent.status === "completed" || subagent.status === "error") {
@@ -743,7 +729,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         return;
       }
 
-      // 5. Normal mode: send terminal notifications via toolCallStreamer
+      // 4. Normal mode: send terminal notifications via toolCallStreamer
       if (newlyCompleted.length > 0 || newlyErrored.length > 0) {
         const notificationLines: string[] = [];
         for (const desc of newlyCompleted) {

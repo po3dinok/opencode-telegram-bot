@@ -19,6 +19,7 @@ export const zh: I18nDictionary = {
   "cmd.description.opencode_start": "启动 OpenCode 服务器",
   "cmd.description.opencode_stop": "停止 OpenCode 服务器",
   "cmd.description.id": "更换 Tor 身份并重启 OpenCode 服务器",
+  "cmd.description.restart": "重启机器人进程",
   "cmd.description.ls": "列出目录内容",
   "cmd.description.help": "帮助",
 
@@ -59,8 +60,7 @@ export const zh: I18nDictionary = {
     "📖 **帮助**\n\n/status - 查看服务器状态\n/sessions - 会话列表\n/new - 创建新会话\n/help - 帮助",
 
   "bot.thinking": "💭 思考中...",
-  "progress.compact.activity": "{header}\n{activity}",
-  "progress.compact.working_header": "⏳ 工作中",
+  "progress.compact.activity": "{activity}",
   "progress.compact.finished_header": "✅ 工作完成",
   "progress.compact.thinking": "💭 思考中...",
   "progress.compact.responding": "✍️ 正在撰写回复...",
@@ -612,6 +612,10 @@ export const zh: I18nDictionary = {
     "✅ OpenCode 服务器已使用新身份重启\n\nPID：{pid}\n版本：{version}",
   "id.error":
     "🔴 /id 命令发生错误。\n\n请查看应用日志了解详情。",
+
+  "restart.started": "🔄 正在重启机器人（PID：{pid}）...",
+  "restart.error":
+    "🔴 重启机器人时发生错误。\n\n请查看应用日志了解详情。",
 
   "rate_limit.remote":
     "⚠️ OpenCode 服务器为远程 — 无法更换 Tor 身份。\n\n请稍后重试。",

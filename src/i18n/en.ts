@@ -17,6 +17,7 @@ export const en = {
   "cmd.description.opencode_start": "Start OpenCode server",
   "cmd.description.opencode_stop": "Stop OpenCode server",
   "cmd.description.id": "Change Tor identity and restart OpenCode server",
+  "cmd.description.restart": "Restart the bot process",
   "cmd.description.ls": "List directory contents",
   "cmd.description.help": "Help",
 
@@ -64,8 +65,7 @@ export const en = {
     "📖 **Help**\n\n/status - Check server status\n/sessions - Session list\n/new - Create new session\n/help - Help",
 
   "bot.thinking": "💭 Thinking...",
-  "progress.compact.activity": "{header}\n{activity}",
-  "progress.compact.working_header": "⏳ Working",
+  "progress.compact.activity": "{activity}",
   "progress.compact.finished_header": "✅ Finished Work",
   "progress.compact.thinking": "💭 Thinking...",
   "progress.compact.responding": "✍️ Writing answer...",
@@ -313,6 +313,10 @@ export const en = {
     "✅ OpenCode Server restarted with new identity\n\nPID: {pid}\nVersion: {version}",
   "id.error":
     "🔴 An error occurred in /id command.\n\nCheck application logs for details.",
+
+  "restart.started": "🔄 Restarting the bot (PID: {pid})...",
+  "restart.error":
+    "🔴 An error occurred while restarting the bot.\n\nCheck application logs for details.",
 
   "rate_limit.remote":
     "⚠️ OpenCode server is remote — cannot change Tor identity.\n\nPlease try your request again later.",

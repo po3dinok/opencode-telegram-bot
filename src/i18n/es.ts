@@ -19,6 +19,7 @@ export const es: I18nDictionary = {
   "cmd.description.opencode_start": "Iniciar servidor OpenCode",
   "cmd.description.opencode_stop": "Detener servidor OpenCode",
   "cmd.description.id": "Cambiar identidad Tor y reiniciar servidor OpenCode",
+  "cmd.description.restart": "Reiniciar el proceso del bot",
   "cmd.description.ls": "Listar contenidos del directorio",
   "cmd.description.help": "Ayuda",
 
@@ -67,8 +68,7 @@ export const es: I18nDictionary = {
     "📖 **Ayuda**\n\n/status - Ver estado del servidor\n/sessions - Lista de sesiones\n/new - Crear una sesión nueva\n/help - Ayuda",
 
   "bot.thinking": "💭 Pensando...",
-  "progress.compact.activity": "{header}\n{activity}",
-  "progress.compact.working_header": "⏳ Trabajando",
+  "progress.compact.activity": "{activity}",
   "progress.compact.finished_header": "✅ Trabajo terminado",
   "progress.compact.thinking": "💭 Pensando...",
   "progress.compact.responding": "✍️ Escribiendo respuesta...",
@@ -328,6 +328,10 @@ export const es: I18nDictionary = {
     "✅ OpenCode Server reiniciado con nueva identidad\n\nPID: {pid}\nVersión: {version}",
   "id.error":
     "🔴 Ocurrió un error en el comando /id.\n\nRevisa los logs de la aplicación para más detalles.",
+
+  "restart.started": "🔄 Reiniciando el bot (PID: {pid})...",
+  "restart.error":
+    "🔴 Ocurrió un error al reiniciar el bot.\n\nRevisa los logs de la aplicación para más detalles.",
 
   "rate_limit.remote":
     "⚠️ El servidor OpenCode es remoto — no se puede cambiar la identidad Tor.\n\nPor favor, intenta tu solicitud más tarde.",

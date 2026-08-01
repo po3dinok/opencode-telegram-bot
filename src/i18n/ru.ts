@@ -19,6 +19,7 @@ export const ru: I18nDictionary = {
   "cmd.description.opencode_start": "Запустить OpenCode сервер",
   "cmd.description.opencode_stop": "Остановить OpenCode сервер",
   "cmd.description.id": "Сменить Tor identity и перезапустить OpenCode сервер",
+  "cmd.description.restart": "Перезапустить бота",
   "cmd.description.ls": "Список содержимого каталога",
   "cmd.description.help": "Справка",
 
@@ -64,8 +65,7 @@ export const ru: I18nDictionary = {
     "📖 **Справка**\n\n/status - Проверить статус сервера\n/sessions - Список сессий\n/new - Создать новую сессию\n/help - Справка",
 
   "bot.thinking": "💭 Думаю...",
-  "progress.compact.activity": "{header}\n{activity}",
-  "progress.compact.working_header": "⏳ Работаю",
+  "progress.compact.activity": "{activity}",
   "progress.compact.finished_header": "✅ Работа завершена",
   "progress.compact.thinking": "💭 Думаю...",
   "progress.compact.responding": "✍️ Пишу ответ...",
@@ -316,6 +316,10 @@ export const ru: I18nDictionary = {
     "✅ OpenCode Server перезапущен с новой identity\n\nPID: {pid}\nВерсия: {version}",
   "id.error":
     "🔴 Произошла ошибка в команде /id.\n\nПроверьте логи приложения для подробностей.",
+
+  "restart.started": "🔄 Перезапускаю бота (PID: {pid})...",
+  "restart.error":
+    "🔴 Произошла ошибка при перезапуске бота.\n\nПроверьте логи приложения для подробностей.",
 
   "rate_limit.remote":
     "⚠️ OpenCode сервер удалённый — сменить Tor identity невозможно.\n\nПожалуйста, повторите запрос позже.",

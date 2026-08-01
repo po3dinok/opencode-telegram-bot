@@ -26,6 +26,7 @@ export const ar: I18nDictionary = {
   "cmd.description.opencode_start": "تشغيل خادم OpenCode",
   "cmd.description.opencode_stop": "إيقاف خادم OpenCode",
   "cmd.description.id": "تغيير هوية Tor وإعادة تشغيل خادم OpenCode",
+  "cmd.description.restart": "إعادة تشغيل عملية البوت",
   "cmd.description.ls": "استعراض ملفات المجلد",
   "cmd.description.help": "المساعدة",
   "cmd.description.rename": "تغيير اسم الجلسة الحالية",
@@ -68,8 +69,7 @@ export const ar: I18nDictionary = {
     "📖 **المساعدة**\n\n/status - عرض حالة الخادم والجلسة\n/sessions - عرض الجلسات\n/new - بدء جلسة جديدة\n/help - المساعدة",
 
   "bot.thinking": "💭 جارٍ التفكير...",
-  "progress.compact.activity": "{header}\n{activity}",
-  "progress.compact.working_header": "⏳ جارٍ العمل",
+  "progress.compact.activity": "{activity}",
   "progress.compact.finished_header": "✅ اكتمل العمل",
   "progress.compact.thinking": "💭 جارٍ التفكير...",
   "progress.compact.responding": "✍️ جارٍ كتابة الرد...",
@@ -643,6 +643,10 @@ export const ar: I18nDictionary = {
     "✅ تمت إعادة تشغيل خادم OpenCode بهوية جديدة\n\nPID: {pid}\nالإصدار: {version}",
   "id.error":
     "🔴 حدث خطأ في الأمر /id.\n\nراجع سجلات التطبيق للتفاصيل.",
+
+  "restart.started": "🔄 جارٍ إعادة تشغيل البوت (PID: {pid})...",
+  "restart.error":
+    "🔴 حدث خطأ أثناء إعادة تشغيل البوت.\n\nراجع سجلات التطبيق للتفاصيل.",
 
   "rate_limit.remote":
     "⚠️ خادم OpenCode بعيد — لا يمكن تغيير هوية Tor.\n\nيرجى إعادة المحاولة لاحقًا.",

@@ -16,7 +16,7 @@ describe("bot/streaming/compact-progress-streamer", () => {
     await streamer.finalize("s1");
 
     expect(sendText).toHaveBeenCalledTimes(1);
-    expect(sendText).toHaveBeenCalledWith("s1", "⏳ Working\nworking");
+    expect(sendText).toHaveBeenCalledWith("s1", "working");
     expect(editText).toHaveBeenCalledTimes(1);
     expect(editText).toHaveBeenCalledWith(
       "s1",
@@ -52,8 +52,8 @@ describe("bot/streaming/compact-progress-streamer", () => {
     await streamer.finalize("s1");
 
     expect(sendText).toHaveBeenCalledTimes(1);
-    expect(sendText).toHaveBeenCalledWith("s1", "⏳ Working\nreading");
-    expect(editText).toHaveBeenNthCalledWith(1, "s1", 10, "⏳ Working\n💭 Thinking...");
+    expect(sendText).toHaveBeenCalledWith("s1", "reading");
+    expect(editText).toHaveBeenNthCalledWith(1, "s1", 10, "💭 Thinking...");
     expect(editText).toHaveBeenNthCalledWith(
       2,
       "s1",
@@ -111,6 +111,6 @@ describe("bot/streaming/compact-progress-streamer", () => {
     await vi.advanceTimersByTimeAsync(100);
 
     expect(sendText).toHaveBeenCalledTimes(1);
-    expect(sendText).toHaveBeenCalledWith("s1", "⏳ Working\nsecond");
+    expect(sendText).toHaveBeenCalledWith("s1", "second");
   });
 });
