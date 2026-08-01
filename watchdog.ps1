@@ -15,7 +15,12 @@ $STALE_THRESHOLD_MIN = 8         # если лог не обновлялся >8 
 $HUNG_CONSECUTIVE_LIMIT = 1      # сколько раз подряд лог должен быть stale, чтобы считать зависшим
 
 $LOCK_FILE = Join-Path $BOT_DIR ".bot-instance.lock"
+$HEARTBEAT_FILE = Join-Path $BOT_DIR "logs\watchdog-heartbeat.log"
 $hungCount = 0
+
+function Write-Heartbeat {
+    (Get-Date -Format "yyyy-MM-dd HH:mm:ss") | Out-File -FilePath $HEARTBEAT_FILE -Encoding utf8
+}
 
 function Write-Log {
     param([string]$Message)
@@ -33,47 +38,49 @@ function Get-ExpectedBotPid {
 }
 
 function Is-ProcessAlive {
-    param([int]$Pid)
-    if ($Pid -le 0) { return $false }
-    $proc = Get-Process -Id $Pid -ErrorAction SilentlyContinue
+    param([int]$ProcessId)
+    if ($ProcessId -le 0) { return $false }
+    $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     return ($null -ne $proc -and $proc.ProcessName -eq "node")
 }
 
 # === Проверка 2: бот пишет в лог (не завис) ===
 function Get-BotLogFile {
-    param([int]$Pid)
-    $logs = Get-ChildItem (Join-Path $BOT_DIR "logs") -Filter "bot-*_$Pid.log" -ErrorAction SilentlyContinue
+    param([int]$ProcessId)
+    $logs = Get-ChildItem (Join-Path $BOT_DIR "logs") -Filter "bot-*_$ProcessId.log" -ErrorAction SilentlyContinue
     if ($logs) { return $logs[0] }
     return $null
 }
 
 function Test-BotResponding {
-    param([int]$Pid)
-    $logFile = Get-BotLogFile -Pid $Pid
+    param([int]$ProcessId)
+    $logFile = Get-BotLogFile -ProcessId $ProcessId
     if (-not $logFile) {
-        Write-Log "No log file for PID $Pid (may have rotated recently)"
+        Write-Log "No log file for PID $ProcessId (may have rotated recently)"
         return $true   # не уверены — пропускаем
     }
     $now = Get-Date
     $age = ($now - $logFile.LastWriteTime).TotalMinutes
     if ($age -gt $STALE_THRESHOLD_MIN) {
-        Write-Log "Bot PID $Pid alive, but log stale for $([math]::Round($age, 1)) min (threshold: ${STALE_THRESHOLD_MIN}m)"
+        Write-Log "Bot PID $ProcessId alive, but log stale for $([math]::Round($age, 1)) min (threshold: ${STALE_THRESHOLD_MIN}m)"
         return $false
     }
     return $true
 }
 
 function Start-Bot {
-    & "$BOT_DIR\start-stack.bat"
-    Write-Log "Bot restart triggered via start-stack.bat"
+    # Асинхронный запуск: НЕ блокируем watchdog, иначе зависший bat вешает мониторинг.
+    Start-Process -WindowStyle Hidden -FilePath "cmd.exe" -ArgumentList "/c", "`"$BOT_DIR\start-stack.bat`""
+    Write-Log "Bot restart triggered via start-stack.bat (async)"
 }
 
 # === MAIN ===
 $myPid = $pid
 Write-Log "=== Watchdog started (PID: $myPid, interval: ${CHECK_INTERVAL_SEC}s, stale: ${STALE_THRESHOLD_MIN}m) ==="
+Write-Heartbeat   # сразу, чтобы supervisor не счёл новый watchdog зависшим
 
 $expectedPid = Get-ExpectedBotPid
-if ($expectedPid -and (Is-ProcessAlive -Pid $expectedPid)) {
+if ($expectedPid -and (Is-ProcessAlive -ProcessId $expectedPid)) {
     Write-Log "Bot running (PID: $expectedPid). Monitoring..."
 } else {
     Write-Log "Bot not running on start. Triggering start..."
@@ -83,17 +90,18 @@ if ($expectedPid -and (Is-ProcessAlive -Pid $expectedPid)) {
 
 while ($true) {
     Start-Sleep -Seconds $CHECK_INTERVAL_SEC
+    Write-Heartbeat
 
     $expectedPid = Get-ExpectedBotPid
 
     # === CRASH CHECK ===
-    if (-not $expectedPid -or -not (Is-ProcessAlive -Pid $expectedPid)) {
+    if (-not $expectedPid -or -not (Is-ProcessAlive -ProcessId $expectedPid)) {
         Write-Log "Bot crashed (PID: $expectedPid not found). Restarting..."
         $hungCount = 0
         Start-Bot
         Start-Sleep -Seconds $START_DELAY_SEC
         $newPid = Get-ExpectedBotPid
-        if ($newPid -and (Is-ProcessAlive -Pid $newPid)) {
+        if ($newPid -and (Is-ProcessAlive -ProcessId $newPid)) {
             Write-Log "Restart successful (PID: $newPid)"
         } else {
             Write-Log "Restart FAILED (check start-opencode.log)"
@@ -102,7 +110,7 @@ while ($true) {
     }
 
     # === HUNG CHECK ===
-    if (-not (Test-BotResponding -Pid $expectedPid)) {
+    if (-not (Test-BotResponding -ProcessId $expectedPid)) {
         $hungCount++
         Write-Log "Hung suspicion $hungCount/$($HUNG_CONSECUTIVE_LIMIT + 1)"
         if ($hungCount -gt $HUNG_CONSECUTIVE_LIMIT) {
@@ -113,7 +121,7 @@ while ($true) {
             $hungCount = 0
             Start-Sleep -Seconds $START_DELAY_SEC
             $newPid = Get-ExpectedBotPid
-            if ($newPid -and (Is-ProcessAlive -Pid $newPid)) {
+            if ($newPid -and (Is-ProcessAlive -ProcessId $newPid)) {
                 Write-Log "Restart after hang successful (PID: $newPid)"
             } else {
                 Write-Log "Restart after hang FAILED"

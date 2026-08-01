@@ -1,6 +1,7 @@
 @echo off
+setlocal EnableDelayedExpansion
 title OpenCode Stack
-chcp 65001 >nul
+chcp 1251 >nul
 cd /d "%~dp0"
 
 set "OC_PORT=4097"
@@ -24,7 +25,7 @@ del /f /q "%~dp0.bot-instance.lock" >nul 2>&1
 del /f /q "%~dp0bot.pid" >nul 2>&1
 echo       Done.
 
-:: === START SERVER (without password â€” bot manages auth) ===
+:: === START SERVER (without password — bot manages auth) ===
 echo [2/4] Starting OpenCode server...
 start "OpenCode Server" /min cmd /c "set HTTP_PROXY=%HTTP_PROXY% && set HTTPS_PROXY=%HTTPS_PROXY% && set NO_PROXY=%NO_PROXY% && opencode serve --port %OC_PORT% --hostname 127.0.0.1"
 echo [%date% %time%] Server started >> "%LOG%"
@@ -33,12 +34,14 @@ echo [%date% %time%] Server started >> "%LOG%"
 echo [3/4] Waiting for server to be ready...
 set WAIT=0
 :check
-timeout /t 2 /nobreak >nul
-curl.exe -s --connect-timeout 2 http://127.0.0.1:%OC_PORT%/api/health | findstr "healthy" >nul 2>&1
+curl.exe -s --max-time 3 --connect-timeout 2 http://127.0.0.1:%OC_PORT%/api/health >nul 2>&1
 if errorlevel 1 (
     set /a WAIT+=1
-    if !WAIT! lss 20 goto check
-    echo   [ERROR] Server not ready after 40s
+    if !WAIT! lss 30 (
+        timeout /t 2 /nobreak >nul
+        goto check
+    )
+    echo   [ERROR] Server not ready after ~90s
     echo [%date% %time%] SERVER NOT READY >> "%LOG%"
     goto :bot
 )
