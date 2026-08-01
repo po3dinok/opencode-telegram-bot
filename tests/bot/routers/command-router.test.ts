@@ -43,6 +43,8 @@ describe("bot/routers/command-router", () => {
       "commands",
       "skills",
       "mcps",
+      "id",
+      "restart",
     ]);
   });
 

@@ -225,6 +225,17 @@ export async function loadHeartbeatSchedule(): Promise<void> {
         entry.scheduleText,
         heartbeatProject.worktree,
       );
+
+      // Skip one-off tasks scheduled in the past — stale checkpoints/notes
+      // that parse as schedules (e.g. "### 2026-07-15 16:00 — ...") would
+      // otherwise register as once-tasks that will never run.
+      if (parsedSchedule.kind === "once" && new Date(parsedSchedule.runAt).getTime() <= Date.now()) {
+        logger.info(
+          `[HeartbeatLoader] Skipping past one-off entry: "${entry.title}" (${entry.scheduleText})`,
+        );
+        continue;
+      }
+
       const task = buildTask(
         entry,
         heartbeatProject.id,

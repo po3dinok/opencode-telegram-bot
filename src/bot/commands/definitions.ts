@@ -37,6 +37,7 @@ const COMMAND_DEFINITIONS: BotCommandI18nDefinition[] = [
   { command: "skills", descriptionKey: "cmd.description.skills" },
   { command: "mcps", descriptionKey: "cmd.description.mcps" },
   { command: "id", descriptionKey: "cmd.description.id" },
+  { command: "restart", descriptionKey: "cmd.description.restart" },
   { command: "opencode_start", descriptionKey: "cmd.description.opencode_start" },
   { command: "opencode_stop", descriptionKey: "cmd.description.opencode_stop" },
   { command: "open", descriptionKey: "cmd.description.open" },

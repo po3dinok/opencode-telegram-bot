@@ -11,7 +11,7 @@ $BOT_DIR = "C:\Users\Student\Desktop\opencode-telegram-bot"
 $LOG = Join-Path $BOT_DIR "logs\watchdog.log"
 $CHECK_INTERVAL_SEC = 60
 $START_DELAY_SEC = 10
-$STALE_THRESHOLD_MIN = 8         # если лог не обновлялся >8 минут — бот завис
+$STALE_THRESHOLD_MIN = 30        # если лог не обновлялся >30 минут — бот завис
 $HUNG_CONSECUTIVE_LIMIT = 1      # сколько раз подряд лог должен быть stale, чтобы считать зависшим
 
 $LOCK_FILE = Join-Path $BOT_DIR ".bot-instance.lock"

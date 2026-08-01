@@ -77,10 +77,18 @@ export function createBot(): Bot<Context> {
   });
 
   let heartbeatCounter = 0;
+  let lastInfoHeartbeatTime = Date.now();
   heartbeatTimer = setInterval(() => {
     heartbeatCounter++;
     if (heartbeatCounter % 6 === 0) {
       logger.debug(`[Bot] Heartbeat #${heartbeatCounter} - event loop alive`);
+    }
+    // Keep the log file fresh so the external watchdog does not treat
+    // an idle bot as hung (stale log). Write an INFO line every 5 minutes.
+    const now = Date.now();
+    if (now - lastInfoHeartbeatTime >= 5 * 60 * 1000) {
+      lastInfoHeartbeatTime = now;
+      logger.info(`[Bot] Heartbeat alive (uptime ${Math.round(now / 1000 - process.uptime())}s, #${heartbeatCounter})`);
     }
   }, 5000);
 

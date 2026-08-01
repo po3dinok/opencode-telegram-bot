@@ -19,6 +19,7 @@ import { commandsCommand } from "../commands/command-catalog-command.js";
 import { skillsCommand } from "../commands/skills-catalog-command.js";
 import { mcpsCommand } from "../commands/mcp-catalog-command.js";
 import { idCommand } from "../commands/id-command.js";
+import { restartCommand } from "../commands/restart-command.js";
 import { startCommand } from "../commands/start-command.js";
 import { helpCommand } from "../commands/help-command.js";
 import { statusCommand } from "../commands/status-command.js";
@@ -91,4 +92,5 @@ export function registerCommandRouter(bot: Bot<Context>, deps: CommandRouterDeps
   bot.command("skills", skillsCommand);
   bot.command("mcps", mcpsCommand);
   bot.command("id", idCommand);
+  bot.command("restart", restartCommand);
 }
