@@ -60,7 +60,12 @@ function Test-BotResponding {
         return $true   # не уверены — пропускаем
     }
     $now = Get-Date
-    $age = ($now - $logFile.LastWriteTime).TotalMinutes
+    # NOTE: do not use $logFile.LastWriteTime here — Get-ChildItem returns a
+    # cached FileInfo in long-running processes, freezing the timestamp at the
+    # first enumeration (false "stale log" kills every ~30 min).
+    # Query the filesystem directly instead.
+    $lastWriteTime = [System.IO.File]::GetLastWriteTime($logFile.FullName)
+    $age = ($now - $lastWriteTime).TotalMinutes
     if ($age -gt $STALE_THRESHOLD_MIN) {
         Write-Log "Bot PID $ProcessId alive, but log stale for $([math]::Round($age, 1)) min (threshold: ${STALE_THRESHOLD_MIN}m)"
         return $false

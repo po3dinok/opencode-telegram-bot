@@ -48,3 +48,5 @@ backup/
 *.tgz
 
 .boardown
+# Диагностические журналы (разовые)
+DIAGNOSTICS-*.md

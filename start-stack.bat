@@ -20,12 +20,15 @@ echo ========================================
 echo.
 
 :: === CLEAN STALE ===
-echo [1/4] Cleaning lock files...
-del /f /q "%~dp0.bot-instance.lock" >nul 2>&1
+echo [1/4] Cleaning stale PID file...
+:: NOTE: do NOT delete .bot-instance.lock here â€” the bot itself cleans stale
+:: locks (dead PID) and uses a live lock to refuse duplicate instances.
+:: Deleting it unconditionally lets a second instance start and causes
+:: Telegram 409 Conflict (duplicate getUpdates).
 del /f /q "%~dp0bot.pid" >nul 2>&1
 echo       Done.
 
-:: === START SERVER (without password — bot manages auth) ===
+:: === START SERVER (without password ï¿½ bot manages auth) ===
 echo [2/4] Starting OpenCode server...
 start "OpenCode Server" /min cmd /c "set HTTP_PROXY=%HTTP_PROXY% && set HTTPS_PROXY=%HTTPS_PROXY% && set NO_PROXY=%NO_PROXY% && opencode serve --port %OC_PORT% --hostname 127.0.0.1"
 echo [%date% %time%] Server started >> "%LOG%"
