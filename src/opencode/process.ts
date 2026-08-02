@@ -123,10 +123,12 @@ export function startLocalOpencodeServer(target: LocalOpencodeTarget): ChildProc
   // calls go through the proxy. Works for both HTTP and SOCKS proxies.
   const telegramProxyUrl = process.env.TELEGRAM_PROXY_URL;
   const proxyEnvVars: Record<string, string | undefined> = {
-    HTTP_PROXY: process.env.HTTP_PROXY || telegramProxyUrl,
-    HTTPS_PROXY: process.env.HTTPS_PROXY || telegramProxyUrl,
+    // Trim values: cmd.exe "set VAR=val && ..." includes the trailing space in
+    // the value, which breaks URL parsing in the spawned server (Bun ignores the proxy).
+    HTTP_PROXY: process.env.HTTP_PROXY?.trim() || telegramProxyUrl,
+    HTTPS_PROXY: process.env.HTTPS_PROXY?.trim() || telegramProxyUrl,
     // Always exclude loopback from proxy so health checks and local API calls bypass it
-    NO_PROXY: process.env.NO_PROXY || "127.0.0.1,localhost",
+    NO_PROXY: process.env.NO_PROXY?.trim() || "127.0.0.1,localhost",
   };
 
   for (const [key, value] of Object.entries(proxyEnvVars)) {

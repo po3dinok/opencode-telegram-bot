@@ -30,7 +30,10 @@ echo       Done.
 
 :: === START SERVER (without password � bot manages auth) ===
 echo [2/4] Starting OpenCode server...
-start "OpenCode Server" /min cmd /c "set HTTP_PROXY=%HTTP_PROXY% && set HTTPS_PROXY=%HTTPS_PROXY% && set NO_PROXY=%NO_PROXY% && opencode serve --port %OC_PORT% --hostname 127.0.0.1"
+:: NOTE: proxy vars are inherited from this script's environment (set above).
+:: Do NOT re-set them with "set VAR=%VAR% &&" inside cmd /c - the space before
+:: "&&" becomes part of the value and breaks the proxy URL in the server.
+start "OpenCode Server" /min cmd /c "opencode serve --port %OC_PORT% --hostname 127.0.0.1"
 echo [%date% %time%] Server started >> "%LOG%"
 
 :: === WAIT FOR HEALTH ===
@@ -54,7 +57,8 @@ echo [%date% %time%] Server healthy >> "%LOG%"
 :: === START BOT ===
 :bot
 echo [4/4] Starting Telegram bot...
-start "OpenCode Bot" /min cmd /c "set HTTP_PROXY=%HTTP_PROXY% && set HTTPS_PROXY=%HTTPS_PROXY% && set NO_PROXY=%NO_PROXY% && node dist/index.js"
+:: Same as server: proxy vars inherited, no "set ... &&" (trailing-space bug).
+start "OpenCode Bot" /min cmd /c "node dist/index.js"
 echo [%date% %time%] Bot started >> "%LOG%"
 
 echo.
