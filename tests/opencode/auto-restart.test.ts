@@ -132,7 +132,11 @@ describe("opencode/auto-restart", () => {
 
     expect(mocked.healthMock).toHaveBeenCalledTimes(1);
     expect(mocked.startLocalOpencodeServerMock).not.toHaveBeenCalled();
-    expect(mocked.notifyReadyMock).toHaveBeenCalledWith("auto_restart_startup");
+    // Ready lifecycle is driven by notifyOpencodeReadyIfHealthy() at app startup,
+    // NOT by the auto-restart healthy branch — a healthy server must not re-trigger
+    // ready handlers (SSE re-subscribe, session restore) on every tick.
+    expect(mocked.notifyReadyMock).not.toHaveBeenCalled();
+    expect(mocked.notifyUnavailableMock).not.toHaveBeenCalled();
 
     service.stop();
   });
@@ -193,7 +197,8 @@ describe("opencode/auto-restart", () => {
     await vi.advanceTimersByTimeAsync(300_000);
 
     expect(mocked.healthMock).toHaveBeenCalledTimes(2);
-    expect(mocked.notifyReadyMock).toHaveBeenCalledTimes(1);
+    // Healthy → healthy transition must NOT fire ready handlers again.
+    expect(mocked.notifyReadyMock).not.toHaveBeenCalled();
 
     service.stop();
   });
@@ -231,7 +236,9 @@ describe("opencode/auto-restart", () => {
 
     expect(mocked.startLocalOpencodeServerMock).toHaveBeenCalledTimes(1);
     expect(mocked.notifyUnavailableMock).toHaveBeenCalledWith("auto_restart_interval");
-    expect(mocked.notifyReadyMock).toHaveBeenCalledTimes(2);
+    // Ready fires only on the real unhealthy → healthy recovery transition,
+    // not on the initial healthy startup check.
+    expect(mocked.notifyReadyMock).toHaveBeenCalledTimes(1);
 
     service.stop();
   });

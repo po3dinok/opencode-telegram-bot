@@ -127,8 +127,9 @@ export class OpencodeAutoRestartService {
       if (await isOpencodeServerHealthy()) {
         logger.debug(`[OpenCodeAutoRestart] Health-check succeeded: reason=${reason}`);
         this.serverWasHealthy = true;
-        opencodeReadyLifecycle.notifyUnavailable(`auto_restart_${reason}`);
-        await opencodeReadyLifecycle.notifyReady(`auto_restart_${reason}`);
+        // NOTE: do NOT call notifyUnavailable/notifyReady here. Ready handlers
+        // (session restore, SSE re-subscribe, heartbeat) must run only on a real
+        // unhealthy → healthy transition, not on every healthy interval tick.
         return;
       }
 

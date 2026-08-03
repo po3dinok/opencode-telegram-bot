@@ -1,4 +1,5 @@
 import { logger } from "../utils/logger.js";
+import { restartLocalOpencodeServer } from "../opencode/server-restart.js";
 import { rotateIdentity } from "./services/tor-rotation.js";
 import { ipRotationManager } from "./services/ip-rotation-manager.js";
 
@@ -57,7 +58,12 @@ export function onProxyError(): void {
 
 /**
  * Trigger Tor IP rotation (NEWNYM + IP verification) under the global manager.
- * Does NOT restart the OpenCode server — IP rotation only.
+ *
+ * After a NEWNYM the old Tor circuits are destroyed, so the OpenCode server's
+ * keep-alive connections to the API through the proxy are dead — while the
+ * local /api/health (proxy-bypassed) still reports healthy. The server must be
+ * restarted to re-establish connections over the new circuit; otherwise every
+ * API call hangs until timeout and the bot appears unresponsive.
  *
  * Single-flight and the circuit breaker are enforced by IpRotationManager.
  */
@@ -87,6 +93,14 @@ export async function triggerProxyRecovery(): Promise<void> {
 
     // A NEWNYM that did not change the exit IP is still counted as a successful
     // rotation attempt (the circuit itself rotated); it just wasn't verifiable.
+    const restart = await restartLocalOpencodeServer("proxy_recovery");
+    if (!restart.success) {
+      logger.warn(
+        `[ProxyRecovery] Server restart after IP rotation failed: pid=${restart.pid ?? "none"}, reason=${restart.reason ?? "unknown"}`,
+      );
+      return false;
+    }
+
     return true;
   });
 
