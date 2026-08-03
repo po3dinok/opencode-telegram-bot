@@ -629,4 +629,5 @@ export const zh: I18nDictionary = {
     "⚠️ OpenCode 服务器已启动，但未响应\n\nPID: {pid}\n\n几秒后尝试 /status。",
   "rate_limit.success":
     "✅ 身份已更换，服务器已重启\n\nPID: {pid}\n版本: {version}",
+  "rate_limit.continue": "从你停下的地方继续",
 };

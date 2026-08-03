@@ -330,6 +330,7 @@ export const en = {
     "⚠️ OpenCode Server started, but is not responding\n\nPID: {pid}\n\nTry /status in a few seconds.",
   "rate_limit.success":
     "✅ Identity changed, server restarted\n\nPID: {pid}\nVersion: {version}",
+  "rate_limit.continue": "Continue where you left off",
 
   "agent.changed_callback": "Agent changed: {name}",
   "agent.changed_message": "✅ Agent changed to: {name}",

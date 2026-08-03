@@ -333,6 +333,7 @@ export const ru: I18nDictionary = {
     "⚠️ OpenCode Server запущен, но не отвечает\n\nPID: {pid}\n\nПопробуйте /status через несколько секунд.",
   "rate_limit.success":
     "✅ Identity сменена, сервер перезапущен\n\nPID: {pid}\nВерсия: {version}",
+  "rate_limit.continue": "Продолжи на том, на чем остановился",
 
   "agent.changed_callback": "Агент изменен: {name}",
   "agent.changed_message": "✅ Агент изменен на: {name}",

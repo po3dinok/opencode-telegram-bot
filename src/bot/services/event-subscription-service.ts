@@ -33,8 +33,6 @@ import { pinnedMessageManager } from "../pinned/pinned-message-manager.js";
 import { keyboardManager } from "../keyboards/keyboard-manager.js";
 import {
   clearPromptResponseMode,
-  getLastPromptText,
-  clearLastPromptText,
   isSessionBusy,
 } from "../handlers/prompt.js";
 import {
@@ -91,6 +89,8 @@ import { getStoredAgent, resolveProjectAgent } from "../../app/services/agent-se
 import { getStoredModel } from "../../app/services/model-selection-service.js";
 import { stopEventListening, subscribeToEvents } from "../../opencode/events.js";
 import { opencodeClient } from "../../opencode/client.js";
+import { isFreeUsageError, isModelLimitError } from "../../opencode/error-detection.js";
+import { ipRotationManager } from "./ip-rotation-manager.js";
 
 const TELEGRAM_DOCUMENT_CAPTION_MAX_LENGTH = 1024;
 const RESPONSE_STREAM_THROTTLE_MS = config.bot.responseStreamThrottleMs;
@@ -1113,7 +1113,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
       // Detect free/exceeded usage limits — show a specific message
       const isFreeLimitError =
-        /free usage|limit exceeded|subscribe to go/i.test(normalizedMessage);
+        isFreeUsageError(normalizedMessage);
       if (isFreeLimitError) {
         await this.botInstance.api
           .sendMessage(this.chatIdInstance, t("bot.free_limit_exceeded"))
@@ -1130,11 +1130,9 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
 
       // Detect model-level limits (rate limits, quota, context length) — show an actionable message
-      const isModelLimitError =
-        /\b(rate\s*limit|rate_limit|too many requests|quota\s*(exceeded|reached)|insufficient_quota|context_length|context length exceeded|max_tokens|token limit|model (overloaded|unavailable|not found|busy)|insufficient.*quota)\b/i.test(
-          normalizedMessage,
-        );
-      if (isModelLimitError) {
+      const isModelLimitHit =
+        isModelLimitError(normalizedMessage);
+      if (isModelLimitHit) {
         await this.botInstance.api
           .sendMessage(this.chatIdInstance, t("bot.model_limit_error"))
           .catch((err) => {
@@ -1214,7 +1212,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
         // Check for free/exceeded limits and notify additionally.
         const isFreeLimit =
-          /free usage|limit exceeded|subscribe to go/i.test(normalizedMessage);
+          isFreeUsageError(normalizedMessage);
         if (isFreeLimit) {
           await this.botInstance.api
             .sendMessage(this.chatIdInstance, t("bot.free_limit_exceeded"))
@@ -1226,9 +1224,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         }
 
         const isModelLimit =
-          /\b(rate\s*limit|rate_limit|too many requests|quota\s*(exceeded|reached)|insufficient_quota|context_length|context length exceeded|max_tokens|token limit|model (overloaded|unavailable|not found|busy)|insufficient.*quota)\b/i.test(
-            normalizedMessage,
-          );
+          isModelLimitError(normalizedMessage);
         if (isModelLimit) {
           await this.botInstance.api
             .sendMessage(this.chatIdInstance, t("bot.model_limit_error"))
@@ -1259,7 +1255,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
       // Check for free/exceeded limits first (most restrictive).
       const isFreeLimit =
-        /free usage|limit exceeded|subscribe to go/i.test(normalizedMessage);
+        isFreeUsageError(normalizedMessage);
       if (isFreeLimit) {
         this.toolCallStreamer.replaceByPrefix(sessionId, SESSION_RETRY_PREFIX, t("bot.free_limit_exceeded"));
         this.scheduleAutoRecovery("retry");
@@ -1268,9 +1264,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
       // If the retry is caused by a model limit, show the specific message instead.
       const isModelLimit =
-        /\b(rate\s*limit|rate_limit|too many requests|quota\s*(exceeded|reached)|insufficient_quota|context_length|context length exceeded|max_tokens|token limit|model (overloaded|unavailable|not found|busy)|insufficient.*quota)\b/i.test(
-          normalizedMessage,
-        );
+        isModelLimitError(normalizedMessage);
       if (isModelLimit) {
         this.toolCallStreamer.replaceByPrefix(sessionId, SESSION_RETRY_PREFIX, t("bot.model_limit_error"));
         return;
@@ -1857,20 +1851,38 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     safeBackgroundTask({
       taskName: `auto_recovery_${context}`,
       task: async () => {
+        // Circuit breaker: if too many rotations failed recently, do not
+        // hammer the stack — skip auto-recovery and notify the user once.
+        if (ipRotationManager.isSuppressed()) {
+          logger.warn(
+            `[AutoRecovery] Skipping auto-recovery (${context}) — circuit breaker open, backoff ${ipRotationManager.suppressedRemainingMs()}ms`,
+          );
+          if (this.botInstance && this.chatIdInstance) {
+            await this.botInstance.api
+              .sendMessage(
+                this.chatIdInstance,
+                "⏸ Слишком много неудачных ротаций — автовосстановление приостановлено. Попробуйте позже.",
+              )
+              .catch(() => {});
+          }
+          return;
+        }
+
         if (context === "retry" || context === "retry_compact") {
           logger.info("[AutoRecovery] Aborting current session before ID change...");
           await abortCurrentSessionHeadless();
         }
 
         logger.info("[AutoRecovery] Running ID change...");
-        await executeIdChange(sendMessage, deleteMessage);
+        const rotated = await executeIdChange(sendMessage, deleteMessage);
 
-        // Silently re-send the last user prompt (no UI, no new-chat flow)
-        const promptText = getLastPromptText();
-        if (promptText) {
-          clearLastPromptText();
-          await this.resendPromptAfterRecovery(promptText);
+        // Continue the session only if the rotation actually completed.
+        // (исходный промпт не пересылаем — сессия переиспользуется, контекст сохранён)
+        if (!rotated) {
+          logger.warn("[AutoRecovery] Rotation did not complete — skipping continue prompt");
+          return;
         }
+        await this.resendPromptAfterRecovery();
       },
       onError: (err) => {
         logger.error("[AutoRecovery] Auto-recovery failed:", err);
@@ -1879,12 +1891,13 @@ class EventSubscriptionService implements BotEventSubscriptionService {
   }
 
   /**
-   * Silently re-send the stored prompt after auto-recovery.
-   * Creates a new session, sets up event tracking, and sends the prompt
-   * with the stored agent/model to avoid "subagent" errors.
+   * Silently send the continuation system command after auto-recovery
+   * (e.g. "Continue where you left off") into the reused session.
+   * Creates a new session only if none exists, sets up event tracking, and
+   * sends the command with the stored agent/model to avoid "subagent" errors.
    * No user-facing messages — no new-chat UI.
    */
-  private async resendPromptAfterRecovery(promptText: string): Promise<void> {
+  private async resendPromptAfterRecovery(): Promise<void> {
     try {
       const currentProject = getCurrentProject();
       if (!currentProject) {
@@ -1943,7 +1956,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       } = {
         sessionID: sessionId,
         directory: currentProject.worktree,
-        parts: [{ type: "text", text: promptText }],
+        parts: [{ type: "text", text: t("rate_limit.continue") }],
         agent: currentAgent,
       };
 

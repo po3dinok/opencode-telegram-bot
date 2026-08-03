@@ -660,4 +660,5 @@ export const ar: I18nDictionary = {
     "⚠️ تم تشغيل خادم OpenCode، لكنه لا يستجيب\n\nPID: {pid}\n\nجرّب /status بعد بضع ثوانٍ.",
   "rate_limit.success":
     "✅ تم تغيير الهوية، وإعادة تشغيل الخادم\n\nPID: {pid}\nالإصدار: {version}",
+  "rate_limit.continue": "استمر من حيث توقفت",
 };

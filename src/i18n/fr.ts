@@ -348,6 +348,7 @@ export const fr: I18nDictionary = {
     "⚠️ Le serveur OpenCode a démarré, mais ne répond pas\n\nPID: {pid}\n\nEssayez /status dans quelques secondes.",
   "rate_limit.success":
     "✅ Identité changée, serveur redémarré\n\nPID: {pid}\nVersion: {version}",
+  "rate_limit.continue": "Continue là où tu t'es arrêté",
 
   "agent.changed_callback": "Agent modifié : {name}",
   "agent.changed_message": "✅ Agent défini sur : {name}",
