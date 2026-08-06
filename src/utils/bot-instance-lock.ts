@@ -52,56 +52,91 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-/**
- * Check for a duplicate instance BEFORE the bot starts polling.
- *
- * Returns `true` if a live duplicate with the same token was detected
- * and the current process should exit immediately.
- */
-export async function detectDuplicateInstance(token: string): Promise<boolean> {
-  const existing = await readLock();
-  if (!existing) return false;
-
-  // Stale lock from a dead process — clean it
-  if (!isPidAlive(existing.pid)) {
-    logger.warn(`[InstanceLock] Removing stale lock from dead PID ${existing.pid}`);
-    await removeLock();
-    return false;
-  }
-
-  // Same PID as us — race condition or our own lock from a restart
-  if (existing.pid === process.pid) return false;
-
-  const tokenHash = hashToken(token);
-
-  // Same token + alive = duplicate instance
-  if (existing.tokenHash === tokenHash) {
-    logger.error(
-      `[InstanceLock] Duplicate instance detected: PID ${existing.pid} is already running with this bot token. Exiting.`,
-    );
-    return true;
-  }
-
-  // Different token — warn but let through (they share a Node process tree)
-  logger.warn(
-    `[InstanceLock] Another bot instance (PID ${existing.pid}) is running with a different token. Possible getUpdates conflict.`,
-  );
-  return false;
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export type AcquireLockResult = "acquired" | "duplicate" | "conflict";
+
 /**
- * Write a lock file for the current instance.
- * Call AFTER detectDuplicateInstance() returns false.
+ * Atomically acquire the instance lock.
+ *
+ * Uses `fs.open(path, "wx")` (exclusive create) so that only ONE process can
+ * win the lock. This closes the TOCTOU race of the old detect-then-write pair:
+ * two processes starting simultaneously (VBS Startup + WatchdogSupervisor)
+ * could both read "no lock" before either wrote, then both start polling and
+ * one hits Telegram 409 Conflict.
+ *
+ * Returns:
+ * - "acquired"  — this process owns the lock and may start polling.
+ * - "duplicate" — a live process with the same bot token holds the lock;
+ *                 the caller must exit.
+ * - "conflict"  — a live process with a DIFFERENT token holds the lock;
+ *                 caller decides (warned loudly).
  */
-export async function writeInstanceLock(token: string): Promise<void> {
+export async function acquireInstanceLock(token: string): Promise<AcquireLockResult> {
   const lock: InstanceLock = {
     pid: process.pid,
     tokenHash: hashToken(token),
     startedAt: new Date().toISOString(),
     hostname: os.hostname(),
   };
-  await fs.writeFile(lockFilePath(), JSON.stringify(lock, null, 2), "utf-8");
-  logger.debug(`[InstanceLock] Lock written (PID ${process.pid})`);
+  const content = JSON.stringify(lock, null, 2);
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      // Exclusive create — only one process can win this call.
+      const handle = await fs.open(lockFilePath(), "wx");
+      try {
+        await handle.writeFile(content, "utf-8");
+      } finally {
+        await handle.close();
+      }
+      logger.debug(`[InstanceLock] Lock acquired (PID ${process.pid})`);
+      return "acquired";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+
+    // Lock file exists — give the winner a moment to finish writing, then
+    // decide who owns it.
+    await sleep(150);
+    const existing = await readLock();
+
+    if (!existing) {
+      logger.warn("[InstanceLock] Lock file exists but is unreadable/empty — removing and retrying");
+      await removeLock();
+      continue;
+    }
+
+    // Stale lock from a dead process — clean it and retry acquisition
+    if (!isPidAlive(existing.pid)) {
+      logger.warn(`[InstanceLock] Removing stale lock from dead PID ${existing.pid}`);
+      await removeLock();
+      continue;
+    }
+
+    // Same PID as us — our own lock (restart within same process)
+    if (existing.pid === process.pid) {
+      return "acquired";
+    }
+
+    if (existing.tokenHash === hashToken(token)) {
+      logger.error(
+        `[InstanceLock] Duplicate instance detected: PID ${existing.pid} is already running with this bot token. Exiting.`,
+      );
+      return "duplicate";
+    }
+
+    // Different token — warn but let through (they share a Node process tree)
+    logger.warn(
+      `[InstanceLock] Another bot instance (PID ${existing.pid}) is running with a different token. Possible getUpdates conflict.`,
+    );
+    return "conflict";
+  }
+
+  logger.error("[InstanceLock] Could not acquire instance lock after 3 attempts");
+  return "duplicate";
 }
 
 /**

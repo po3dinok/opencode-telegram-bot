@@ -19,10 +19,9 @@ import { clearServiceStateFile } from "../../runtime/service/manager.js";
 import { getServiceStateFilePathFromEnv, isServiceChildProcess } from "../../runtime/service/env.js";
 import { getLogFilePath, initializeLogger, logger } from "../../utils/logger.js";
 import {
-  detectDuplicateInstance,
+  acquireInstanceLock,
   isTelegramConflictError,
   removeInstanceLock,
-  writeInstanceLock,
 } from "../../utils/bot-instance-lock.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import {
@@ -62,14 +61,18 @@ export async function startBotApp(): Promise<void> {
   logger.debug(`[Runtime] Application start mode: ${mode}`);
 
   // ── Instance lock: prevent duplicate instances with the same token ──
+  // Atomic acquire closes the TOCTOU race (detect-then-write) between two
+  // simultaneous starts (VBS Startup + WatchdogSupervisor) that caused
+  // Telegram 409 Conflict after reboots.
   const EXIT_DUPLICATE = 7;
-  if (await detectDuplicateInstance(config.telegram.token)) {
+  const lockResult = await acquireInstanceLock(config.telegram.token).catch((err) => {
+    logger.warn("[App] Could not acquire instance lock, continuing anyway", err);
+    return "acquired" as const; // fail-open: never block startup on lock IO errors
+  });
+  if (lockResult === "duplicate") {
     process.exit(EXIT_DUPLICATE);
     return;
   }
-  await writeInstanceLock(config.telegram.token).catch((err) => {
-    logger.warn("[App] Could not write instance lock", err);
-  });
 
   await loadSettings();
   await reconcileStoredModelSelection();
@@ -167,38 +170,40 @@ export async function startBotApp(): Promise<void> {
     logger.info("[Bot] Webhook removed, switching to long polling");
   }
 
-  // ── Start long-polling with 409 Conflict retry ──────────────────
-  const CONFLICT_RETRY_DELAY_MS = 15_000;
-  const CONFLICT_MAX_RETRIES = 5;
-
-    try {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await bot.start({
-          onStart: (botInfo) => {
-            logger.info(`Bot @${botInfo.username} started!`);
-            // Notify user that bot has started
-            bot.api
-              .sendMessage(
-                config.telegram.allowedUserId,
-                `✅ Бот @${botInfo.username} v${version} запущен`,
-              )
-              .catch((err: unknown) => logger.warn("[App] Failed to send startup message", err));
-          },
-        });
-        break; // success → exit retry loop
-      } catch (error) {
-        if (isTelegramConflictError(error) && attempt <= CONFLICT_MAX_RETRIES) {
-          logger.warn(
-            `[App] Telegram 409 Conflict (attempt ${attempt}/${CONFLICT_MAX_RETRIES}), retrying in ${CONFLICT_RETRY_DELAY_MS}ms`,
-            error,
-          );
-          await new Promise((r) => setTimeout(r, CONFLICT_RETRY_DELAY_MS));
-          continue;
-        }
-        throw error; // non-retryable or exhausted → let the outer catch handle it
-      }
+  // ── Start long-polling ────────────────────────────────────────────
+  // A Telegram 409 Conflict means ANOTHER instance is already polling with
+  // the same bot token — this process is the duplicate. Retrying silently
+  // 5×15s (old behavior) only delays the exit and keeps two instances
+  // fighting. With the atomic instance lock the loser normally exits with
+  // code 7 before ever polling; a 409 here means the lock was bypassed or
+  // the lock file was removed externally — log it clearly and exit.
+  try {
+    await bot.start({
+      onStart: (botInfo) => {
+        logger.info(`Bot @${botInfo.username} started!`);
+        // Notify user that bot has started
+        bot.api
+          .sendMessage(
+            config.telegram.allowedUserId,
+            `✅ Бот @${botInfo.username} v${version} запущен`,
+          )
+          .catch((err: unknown) => logger.warn("[App] Failed to send startup message", err));
+      },
+    });
+  } catch (error) {
+    if (isTelegramConflictError(error)) {
+      logger.error(
+        "[App] Telegram 409 Conflict: another instance is already polling with this bot token. Exiting due to duplicate instance.",
+        error,
+      );
+      // Ensure the lock is cleaned up before exit so the watchdog/surviving
+      // instance is not confused by a stale lock file.
+      await removeInstanceLock().catch((e) => {
+        logger.warn("[App] Failed to remove instance lock", e);
+      });
+      process.exit(EXIT_DUPLICATE);
     }
+    throw error; // non-conflict or after cleanup → outer handler
   } finally {
     process.off("SIGINT", handleSigint);
     process.off("SIGTERM", handleSigterm);

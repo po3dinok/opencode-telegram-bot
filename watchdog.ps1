@@ -13,6 +13,8 @@ $CHECK_INTERVAL_SEC = 60
 $START_DELAY_SEC = 10
 $STALE_THRESHOLD_MIN = 30        # если лог не обновлялся >30 минут — бот завис
 $HUNG_CONSECUTIVE_LIMIT = 1      # сколько раз подряд лог должен быть stale, чтобы считать зависшим
+$GRACE_SEC = 60                  # при старте ждём столько, чтобы VBS-стек успел подняться (P1C)
+$OC_PORT = 4097                  # порт OpenCode-сервера из start-stack.bat (P1C)
 
 $LOCK_FILE = Join-Path $BOT_DIR ".bot-instance.lock"
 $HEARTBEAT_FILE = Join-Path $BOT_DIR "logs\watchdog-heartbeat.log"
@@ -42,6 +44,25 @@ function Is-ProcessAlive {
     if ($ProcessId -le 0) { return $false }
     $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     return ($null -ne $proc -and $proc.ProcessName -eq "node")
+}
+
+# === Проверка 1b: жив ли node-процесс бота (не только по lock-файлу) ===
+# После ребута lock может ещё не существовать, а VBS-стек уже поднимает бота.
+# Ищем любой node.exe с dist/index.js в командной строке.
+function Test-BotNodeProcessAlive {
+    $procs = Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match "dist[\\/]index\.js" }
+    return ($null -ne $procs)
+}
+
+# === Проверка 1c: жив ли OpenCode-сервер на нашем порту ===
+function Test-OpencodeServerAlive {
+    try {
+        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$OC_PORT/api/health" -TimeoutSec 3 -UseBasicParsing -ErrorAction Stop
+        return ($resp.StatusCode -eq 200)
+    } catch {
+        return $false
+    }
 }
 
 # === Проверка 2: бот пишет в лог (не завис) ===
@@ -81,16 +102,29 @@ function Start-Bot {
 
 # === MAIN ===
 $myPid = $pid
-Write-Log "=== Watchdog started (PID: $myPid, interval: ${CHECK_INTERVAL_SEC}s, stale: ${STALE_THRESHOLD_MIN}m) ==="
+Write-Log "=== Watchdog started (PID: $myPid, interval: ${CHECK_INTERVAL_SEC}s, stale: ${STALE_THRESHOLD_MIN}m, grace: ${GRACE_SEC}s) ==="
 Write-Heartbeat   # сразу, чтобы supervisor не счёл новый watchdog зависшим
 
 $expectedPid = Get-ExpectedBotPid
 if ($expectedPid -and (Is-ProcessAlive -ProcessId $expectedPid)) {
     Write-Log "Bot running (PID: $expectedPid). Monitoring..."
 } else {
-    Write-Log "Bot not running on start. Triggering start..."
-    Start-Bot
-    Start-Sleep -Seconds $START_DELAY_SEC
+    # P1C: grace-период — дать VBS-стеку подняться после ребута, прежде чем
+    # решить, что бот не запущен. Иначе watchdog и VBS стартуют стек дважды.
+    Write-Log "Bot not running on start. Waiting grace period ${GRACE_SEC}s before deciding..."
+    Start-Sleep -Seconds $GRACE_SEC
+    $expectedPid = Get-ExpectedBotPid
+    if ($expectedPid -and (Is-ProcessAlive -ProcessId $expectedPid)) {
+        Write-Log "Bot running (PID: $expectedPid) after grace period. Monitoring..."
+    } elseif (Test-BotNodeProcessAlive) {
+        Write-Log "Bot node process detected after grace (lock not yet written). Monitoring..."
+    } elseif (Test-OpencodeServerAlive) {
+        Write-Log "OpenCode server already alive on port $OC_PORT (stack starting via VBS). Monitoring..."
+    } else {
+        Write-Log "No bot and no server after grace. Triggering start..."
+        Start-Bot
+        Start-Sleep -Seconds $START_DELAY_SEC
+    }
 }
 
 while ($true) {
@@ -101,6 +135,11 @@ while ($true) {
 
     # === CRASH CHECK ===
     if (-not $expectedPid -or -not (Is-ProcessAlive -ProcessId $expectedPid)) {
+        # P1C: lock битый/отсутствует, но бот-процесс жив — не плодить второй стек.
+        if (Test-BotNodeProcessAlive) {
+            Write-Log "Lock for PID $expectedPid invalid, but bot node process is alive — NOT restarting (avoids duplicate start)."
+            continue
+        }
         Write-Log "Bot crashed (PID: $expectedPid not found). Restarting..."
         $hungCount = 0
         Start-Bot

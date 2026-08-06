@@ -1,13 +1,41 @@
+import fs from "node:fs";
+import path from "node:path";
 import { resolveRuntimeMode, setRuntimeMode } from "./runtime/mode.js";
+import { getRuntimePaths } from "./runtime/paths.js";
 
 const EXIT_RUNTIME_ERROR = 1;
 const EXIT_INVALID_ARGS = 2;
+const CRASH_LOG_FILE_NAME = "bot-crash.log";
 
 function formatError(error: unknown): string {
   if (error instanceof Error) {
     return `${error.name}: ${error.message}\n${error.stack ?? ""}`;
   }
   return String(error);
+}
+
+/**
+ * Path of the crash record file — sits next to the regular bot logs so a
+ * "quiet death" (process died without a visible [FATAL] in stdout, e.g. when
+ * started via `cmd /c` from a hidden window) becomes visible to the watchdog
+ * and to diagnostics.
+ */
+function crashLogFilePath(): string {
+  return path.join(getRuntimePaths().logsDirPath, CRASH_LOG_FILE_NAME);
+}
+
+/**
+ * Best-effort synchronous append to the crash record file. Must never throw
+ * and must never use console.* / process.exit() — those can EPIPE-recursively
+ * fail inside error handlers (see the EPIPE guard note below).
+ */
+function writeCrashRecord(message: string): void {
+  try {
+    fs.mkdirSync(path.dirname(crashLogFilePath()), { recursive: true });
+    fs.appendFileSync(crashLogFilePath(), `[${new Date().toISOString()}] ${message}\n`);
+  } catch {
+    // crash record is best-effort only — swallow all write errors
+  }
 }
 
 /**
@@ -41,7 +69,9 @@ process.on("uncaughtException", (error: Error) => {
     return;
   }
 
-  safeStderr(`[FATAL] Uncaught exception: ${formatError(error)}\n`);
+  const message = `[FATAL] Uncaught exception: ${formatError(error)}`;
+  safeStderr(`${message}\n`);
+  writeCrashRecord(message);
   process.exitCode = 1;
 });
 
@@ -52,7 +82,9 @@ process.on("unhandledRejection", (reason: unknown) => {
     return;
   }
 
-  safeStderr(`[FATAL] Unhandled rejection: ${formatError(reason)}\n`);
+  const message = `[FATAL] Unhandled rejection: ${formatError(reason)}`;
+  safeStderr(`${message}\n`);
+  writeCrashRecord(message);
   process.exitCode = 1;
 });
 

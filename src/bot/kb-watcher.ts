@@ -17,9 +17,16 @@ const WATCH_TARGETS: WatchTarget[] = [
 ];
 
 const DEBOUNCE_MS = 5_000;
-const EMBED_SCRIPT = "C:\\Users\\Student\\.opencode\\scripts\\qmd\\qmd-embed-mxbai.py";
+const EMBED_SCRIPT = "C:\\Users\\Student\\.opencode\\scripts\\qmd\\qmd-embed-qwen3.py";
 const SESSION_EXPORT_SCRIPT = "C:\\Users\\Student\\.agents\\skills\\session-export\\export_session.py";
 const SESSION_EXPORT_INTERVAL_MS = 15 * 60 * 1000; // раз в 15 минут (как в kb-watchdog.py)
+
+// LM Studio предпроверка (P4J): если embed-сервер недоступен, пропускаем embed
+// (keyword-индекс уже обновлён qmd update — keyword-fallback), не спамим ERROR.
+const EMBED_TIMEOUT_MS = 180_000;                       // был 600_000 — меньше ждём зависший скрипт
+const LM_STUDIO_HOST = "http://100.94.22.117:1234";     // из qmd-embed-qwen3.py (LMSTUDIO_URL)
+const LM_STUDIO_CHECK_TIMEOUT_MS = 3_000;
+const LM_STUDIO_WARN_INTERVAL_MS = 15 * 60 * 1000;      // не чаще раза в 15 мин логируем недоступность
 
 // Full paths — the bot process PATH does NOT include the npm dir or Python,
 // so bare "qmd"/"python" fail with spawn ENOENT (promoted tooling.qmd-update-winerror-file-not-found).
@@ -31,8 +38,9 @@ const PYTHON_BIN = "C:\\Program Files\\Python310\\python.exe";
 let watchers: fs.FSWatcher[] = [];
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let sessionExportTimer: ReturnType<typeof setInterval> | null = null;
-let dirtyCollections = new Set<string>();
+const dirtyCollections = new Set<string>();
 let running = false;
+let lastLmStudioWarnAt = 0; // P4J: троттлинг лога недоступности LM Studio
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -72,6 +80,23 @@ function scheduleUpdate(collectionName: string): void {
       logger.error("[KB Watcher] Update cycle failed:", err),
     );
   }, DEBOUNCE_MS);
+}
+
+// P4J: быстрая предпроверка embed-сервера (LM Studio). Короткий таймаут,
+// чтобы недоступный сервер не блокировал watcher на минуты.
+async function isLmStudioAvailable(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LM_STUDIO_CHECK_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${LM_STUDIO_HOST}/v1/models`, {
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Экспорт завершённых сессий opencode.db → Knowledge-Base-Sessions/
@@ -132,15 +157,28 @@ async function runUpdate(): Promise<void> {
     }
 
     // 2) embed new segments (incremental by default)
-    logger.info("[KB Watcher]  embed new chunks...");
-    const before = Date.now();
-    await execPromise(PYTHON_BIN, [EMBED_SCRIPT], {
-      cwd: path.dirname(EMBED_SCRIPT),
-      timeout: 600_000,
-    });
-    logger.info(
-      `[KB Watcher]  embed OK (${Date.now() - before}ms)`,
-    );
+    // P4J: если LM Studio недоступен — пропускаем embed, но НЕ спамим ERROR.
+    // qmd update уже обновил keyword-индекс (keyword-fallback), векторный
+    // индекс просто отстанет до следующего цикла, когда сервер вернётся.
+    if (!(await isLmStudioAvailable())) {
+      const now = Date.now();
+      if (now - lastLmStudioWarnAt > LM_STUDIO_WARN_INTERVAL_MS) {
+        logger.warn("[KB Watcher] LM Studio embed server unreachable — skipping embed (keyword index still updated; vector index will catch up)");
+        lastLmStudioWarnAt = now;
+      } else {
+        logger.debug("[KB Watcher] LM Studio embed server still unreachable — embed skipped");
+      }
+    } else {
+      logger.info("[KB Watcher]  embed new chunks...");
+      const before = Date.now();
+      await execPromise(PYTHON_BIN, [EMBED_SCRIPT], {
+        cwd: path.dirname(EMBED_SCRIPT),
+        timeout: EMBED_TIMEOUT_MS,
+      });
+      logger.info(
+        `[KB Watcher]  embed OK (${Date.now() - before}ms)`,
+      );
+    }
   } catch (err) {
     logger.error("[KB Watcher] Update cycle error:", err);
   } finally {

@@ -88,7 +88,7 @@ export function createBot(): Bot<Context> {
     const now = Date.now();
     if (now - lastInfoHeartbeatTime >= 5 * 60 * 1000) {
       lastInfoHeartbeatTime = now;
-      logger.info(`[Bot] Heartbeat alive (uptime ${Math.round(now / 1000 - process.uptime())}s, #${heartbeatCounter})`);
+      logger.info(`[Bot] Heartbeat alive (uptime ${Math.round(process.uptime())}s, #${heartbeatCounter})`);
     }
   }, 5000);
 

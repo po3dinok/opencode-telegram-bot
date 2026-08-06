@@ -1,3 +1,5 @@
+import * as http from "node:http";
+import { exec } from "node:child_process";
 import { config } from "../config.js";
 import { logger } from "../utils/logger.js";
 import { opencodeClient } from "./client.js";
@@ -10,14 +12,75 @@ import {
   type LocalOpencodeTarget,
 } from "./process.js";
 
-const SERVER_READY_TIMEOUT_MS = 10_000;
+const SERVER_READY_TIMEOUT_MS = 30_000;
 const SERVER_READY_POLL_INTERVAL_MS = 500;
 const HEALTH_CHECK_TIMEOUT_MS = 3_000;
 const HEALTH_CHECK_TIMED_OUT = Symbol("health-check-timed-out");
 const KILL_WAIT_MS = 2_000;
+const PORT_FREE_POLL_INTERVAL_MS = 250;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Raw HTTP health check (proxy-bypassed local call). true when the server answers 200 + healthy. */
+function serverHealthCheck(port: number): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const req = http.get(`http://127.0.0.1:${port}/api/health`, { timeout: 4000 }, (res) => {
+      let body = "";
+      res.on("data", (chunk: string) => { body += chunk; });
+      res.on("end", () => {
+        try {
+          const parsed = JSON.parse(body) as Record<string, unknown>;
+          const data = (parsed?.data as Record<string, unknown>) ?? parsed;
+          resolve(data?.healthy === true);
+        } catch {
+          resolve(res.statusCode === 200);
+        }
+      });
+    });
+    req.on("error", () => resolve(false));
+    req.on("timeout", () => { req.destroy(); resolve(false); });
+  });
+}
+
+/**
+ * Kill the old server and make sure the port is actually released BEFORE starting
+ * a fresh one. A plain taskkill may leave the port bound (child tree not fully
+ * gone), and spawning a new server onto a still-bound port fails silently or
+ * attaches to the dead process — the classic "лёгкий перезапуск не работает
+ * стабильно" failure. So after the kill we verify the port is free, and if it is
+ * still listening we force-clean the owning process via PowerShell.
+ */
+async function killOldServerFreePort(port: number): Promise<void> {
+  const pid = await findServerPid(port);
+  if (pid) {
+    logger.info(`[ServerRestart] Killing old server process ${pid} (port=${port})`);
+    await killServerProcess(pid, 5000);
+    await sleep(KILL_WAIT_MS);
+  }
+
+  // Verify the port is actually free. If not, try aggressive cleanup via PowerShell.
+  if (await serverHealthCheck(port)) {
+    logger.warn(`[ServerRestart] Port ${port} still in use after taskkill — trying aggressive cleanup`);
+    await new Promise<void>((resolve) => {
+      exec(
+        `powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }"`,
+        { windowsHide: true, timeout: 10000 },
+        () => resolve(),
+      );
+    });
+    await sleep(3000);
+  }
+
+  // Keep polling until the port is really free (bounded; some OSs hold sockets briefly).
+  const start = Date.now();
+  while (Date.now() - start < 15_000) {
+    if (!(await serverHealthCheck(port))) {
+      break;
+    }
+    await sleep(PORT_FREE_POLL_INTERVAL_MS);
+  }
 }
 
 async function healthWithTimeout(
@@ -74,15 +137,18 @@ export interface LocalServerRestartResult {
 }
 
 /**
- * Restart the local OpenCode server with a full ready-lifecycle round-trip:
- * notifyUnavailable → kill old process → start new one → wait for ready → notifyReady.
+ * Fully restart the local OpenCode server: kill + verify the port is free (with
+ * aggressive cleanup if needed) + start fresh + wait until healthy. The same full
+ * cycle the /id command uses — the lightweight variant (kill then spawn immediately)
+ * is unreliable because the port may still be bound after taskkill, and spawning
+ * onto a bound port silently fails or attaches to the dead process.
  *
- * The notifyUnavailable/notifyReady pair matters: after a Tor IP rotation the
- * old server keeps dead keep-alive connections to the API through the previous
- * Tor circuit, while /api/health (a local, proxy-bypassed call) still reports
- * healthy. Restarting the server forces it to re-establish connections over the
- * new circuit. The lifecycle round-trip also makes the ready-listener re-subscribe
- * the SSE event stream to the fresh server process.
+ * Full ready-lifecycle round-trip: notifyUnavailable → kill → start → wait ready → notifyReady.
+ * The notifyUnavailable/notifyReady pair matters after a Tor IP rotation: the old
+ * server keeps dead keep-alive connections to the API through the previous Tor
+ * circuit, while /api/health (a local, proxy-bypassed call) still reports healthy.
+ * Restarting forces the server to re-establish connections over the new circuit,
+ * and the lifecycle round-trip re-subscribes the SSE event stream to the fresh process.
  *
  * @param reason - label for lifecycle notifications and logs
  * @param target - optional explicit target; resolved from config when omitted
@@ -103,13 +169,8 @@ export async function restartLocalOpencodeServer(
   // actually re-subscribes on the notifyReady below.
   opencodeReadyLifecycle.notifyUnavailable(reason);
 
-  const oldPid = await findServerPid(localTarget.port);
-  if (oldPid) {
-    logger.info(`[ServerRestart] Killing old server process ${oldPid} (port=${localTarget.port})`);
-    await killServerProcess(oldPid, 5000);
-    // Brief wait for port release
-    await sleep(KILL_WAIT_MS);
-  }
+  // Full kill: make sure the port is actually released before starting a fresh server.
+  await killOldServerFreePort(localTarget.port);
 
   const childProcess = startLocalOpencodeServer(localTarget);
   childProcess.once("error", (error: Error) => {
