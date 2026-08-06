@@ -60,11 +60,20 @@ function Test-BotNodeProcessAlive {
 }
 
 # === Проверка 1c: жив ли OpenCode-сервер на нашем порту ===
+# Сервер считается живым, если он отдаёт ЛЮБОЙ HTTP-ответ. 200 — обычный
+# health OK без auth; 401/403 — сервер отвечает, но требует авторизацию
+# (OPENCODE_SERVER_USERNAME/PASSWORD) — это тоже живой сервер.
+# Мёртвым считаем только сетевой отказ (нет соединения).
 function Test-OpencodeServerAlive {
     try {
         $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$OC_PORT/api/health" -TimeoutSec 3 -UseBasicParsing -ErrorAction Stop
-        return ($resp.StatusCode -eq 200)
+        return $true
     } catch {
+        $respErr = $_.Exception.Response
+        if ($respErr) {
+            Write-Log "OpenCode server answered (HTTP $([int]$respErr.StatusCode)) on port $OC_PORT - treating as alive (auth may be enabled)"
+            return $true
+        }
         return $false
     }
 }
