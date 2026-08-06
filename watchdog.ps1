@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Watchdog for OpenCode Telegram Bot.
     Detects crashes (process missing) and hangs (log stale, PID alive).
@@ -48,10 +48,14 @@ function Is-ProcessAlive {
 
 # === Проверка 1b: жив ли node-процесс бота (не только по lock-файлу) ===
 # После ребута lock может ещё не существовать, а VBS-стек уже поднимает бота.
-# Ищем любой node.exe с dist/index.js в командной строке.
+# Ищем node.exe с dist/index.js в командной строке, НО исключаем чужие node-процессы
+# (MCP-серверы, codegraph, npx-кэш), у которых тоже есть \dist\index.js в пути.
 function Test-BotNodeProcessAlive {
     $procs = Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match "dist[\\/]index\.js" }
+        Where-Object {
+            $_.CommandLine -match "dist[\\/]index\.js" -and
+            $_.CommandLine -notmatch "node_modules|\.omo|npm-cache|_npx"
+        }
     return ($null -ne $procs)
 }
 
