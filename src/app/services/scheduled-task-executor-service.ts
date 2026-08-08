@@ -18,6 +18,9 @@ const COMPLETED_EMPTY_RESULT_RECHECK_INTERVAL_MS = 500;
 const MAX_COMPLETED_EMPTY_RESULT_RECHECKS = 3;
 const MODELS_DOCS_URL = "https://opencode.ai/docs/config/#models";
 const EXECUTION_TIMEOUT_ERROR_PREFIX = "Scheduled task exceeded bot execution timeout";
+// Transient failures (empty assistant response, network errors) are retried with a fresh session.
+const MAX_TASK_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 5000;
 
 
 type InteractiveRequestKind = "question" | "permission";
@@ -160,6 +163,33 @@ function toErrorMessage(error: unknown): string {
   }
 
   return "Unknown scheduled task execution error";
+}
+
+function isRetryableScheduledTaskError(error: unknown): boolean {
+  if (error instanceof ScheduledTaskEmptyAssistantResponseError) {
+    return true;
+  }
+
+  // Interactive requests and execution timeouts are not transient — retrying them
+  // would repeat the same user-blocking or long-running situation.
+  if (error instanceof ScheduledTaskInteractiveRequestError) {
+    return false;
+  }
+
+  const message = extractErrorMessage(error);
+  if (!message) {
+    return false;
+  }
+
+  if (isBotExecutionTimeoutMessage(message)) {
+    return false;
+  }
+
+  // Transient transport-level failures (server restarted mid-poll, connection
+  // dropped, etc.) are safe to retry with a fresh session.
+  return /(fetch failed|ECONNREFUSED|ECONNRESET|socket hang up|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|network (error|unreachable)|temporary failure)/i.test(
+    message,
+  );
 }
 
 function sleep(ms: number): Promise<void> {
@@ -528,6 +558,57 @@ export async function executeScheduledTask(
   task: ScheduledTask,
 ): Promise<ScheduledTaskExecutionResult> {
   const startedAt = new Date().toISOString();
+
+  for (let attempt = 1; attempt <= MAX_TASK_ATTEMPTS; attempt += 1) {
+    try {
+      const resultText = await runScheduledTaskAttempt(task, {
+        keepSessionForInspection: attempt === MAX_TASK_ATTEMPTS,
+      });
+
+      return {
+        taskId: task.id,
+        status: "success",
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        resultText,
+        errorMessage: null,
+      };
+    } catch (error) {
+      const errorMessage = toErrorMessage(error);
+      const isRetryable = isRetryableScheduledTaskError(error);
+      const isLastAttempt = attempt === MAX_TASK_ATTEMPTS;
+
+      if (isRetryable && !isLastAttempt) {
+        logger.warn(
+          `[ScheduledTaskExecutor] Task execution failed, retrying: id=${task.id}, attempt=${attempt}/${MAX_TASK_ATTEMPTS}, message=${errorMessage}`,
+        );
+        await sleep(RETRY_DELAY_MS);
+        continue;
+      }
+
+      logger.warn(
+        `[ScheduledTaskExecutor] Task execution failed: id=${task.id}, message=${errorMessage}`,
+      );
+
+      return {
+        taskId: task.id,
+        status: "error",
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        resultText: null,
+        errorMessage,
+      };
+    }
+  }
+
+  // Unreachable: the loop always returns or throws.
+  throw new Error("Unreachable code path in executeScheduledTask");
+}
+
+async function runScheduledTaskAttempt(
+  task: ScheduledTask,
+  options: { keepSessionForInspection: boolean },
+): Promise<string> {
   let sessionId: string | null = null;
   let deleteTemporarySession = true;
 
@@ -577,37 +658,20 @@ export async function executeScheduledTask(
       throw promptError || new Error("Scheduled task prompt execution failed");
     }
 
-    const resultText = await waitForScheduledTaskResult(task.id, session.id, session.directory);
-
-    return {
-      taskId: task.id,
-      status: "success",
-      startedAt,
-      finishedAt: new Date().toISOString(),
-      resultText,
-      errorMessage: null,
-    };
+    return await waitForScheduledTaskResult(task.id, session.id, session.directory);
   } catch (error) {
-    const errorMessage = toErrorMessage(error);
-    if (error instanceof ScheduledTaskEmptyAssistantResponseError && sessionId) {
+    if (
+      error instanceof ScheduledTaskEmptyAssistantResponseError &&
+      sessionId &&
+      options.keepSessionForInspection
+    ) {
       deleteTemporarySession = false;
       logger.warn(
         `[ScheduledTaskExecutor] Keeping temporary session for inspection: id=${task.id}, sessionId=${sessionId}`,
       );
     }
 
-    logger.warn(
-      `[ScheduledTaskExecutor] Task execution failed: id=${task.id}, message=${errorMessage}`,
-    );
-
-    return {
-      taskId: task.id,
-      status: "error",
-      startedAt,
-      finishedAt: new Date().toISOString(),
-      resultText: null,
-      errorMessage,
-    };
+    throw error;
   } finally {
     if (sessionId && deleteTemporarySession) {
       try {

@@ -376,14 +376,23 @@ describe("app/services/scheduled-task-executor-service", () => {
     expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-1" });
   });
 
-  it("treats an empty completed assistant reply as an execution error", async () => {
+  it("treats an empty completed assistant reply as an execution error after retries", async () => {
     const { executeScheduledTask } = await import("../../../src/app/services/scheduled-task-executor-service.js");
 
-    mocked.createMock.mockResolvedValueOnce({
-      data: { id: "session-1", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
-      error: null,
-    });
-    mocked.promptAsyncMock.mockResolvedValueOnce({ data: undefined, error: null });
+    mocked.createMock
+      .mockResolvedValueOnce({
+        data: { id: "session-1", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: { id: "session-2", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: { id: "session-3", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
+        error: null,
+      });
+    mocked.promptAsyncMock.mockResolvedValue({ data: undefined, error: null });
     mocked.messagesMock.mockResolvedValue({
       data: [createAssistantMessage("", { completed: true, stepFinishReason: "stop" })],
       error: null,
@@ -393,20 +402,25 @@ describe("app/services/scheduled-task-executor-service", () => {
 
     const resultPromise = executeScheduledTask(createTask());
 
-    await vi.advanceTimersByTimeAsync(1500);
+    // 3 attempts × (1 initial read + 3 empty rechecks) + 2 retry delays of 5s
+    await vi.advanceTimersByTimeAsync(1500 + 5000 + 1500 + 5000 + 1500);
 
     await expect(resultPromise).resolves.toMatchObject({
       status: "error",
       resultText: null,
       errorMessage: "Scheduled task returned an empty assistant response",
     });
-    expect(mocked.messagesMock).toHaveBeenCalledTimes(4);
-    expect(mocked.deleteMock).not.toHaveBeenCalled();
+    // 12 message reads total (4 per attempt × 3 attempts)
+    expect(mocked.messagesMock).toHaveBeenCalledTimes(12);
+    // Intermediate attempts delete their sessions; the final one is kept for inspection.
+    expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-1" });
+    expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-2" });
+    expect(mocked.deleteMock).not.toHaveBeenCalledWith({ sessionID: "session-3" });
     expect(mocked.loggerWarnMock).toHaveBeenCalledWith(
       "[ScheduledTaskExecutor] Empty completed assistant response diagnostics",
       expect.objectContaining({
         taskId: "task-1",
-        sessionId: "session-1",
+        sessionId: "session-3",
         directory: "D:\\Projects\\Repo",
         readCount: 4,
         assistantMessage: expect.objectContaining({
@@ -419,6 +433,97 @@ describe("app/services/scheduled-task-executor-service", () => {
     );
     expect(mocked.loggerWarnMock).toHaveBeenCalledWith(
       expect.stringContaining("Keeping temporary session for inspection"),
+    );
+    expect(mocked.loggerWarnMock).toHaveBeenCalledWith(
+      expect.stringContaining("Task execution failed, retrying: id=task-1, attempt=1/3"),
+    );
+  });
+
+  it("retries and succeeds when the first attempt returns an empty assistant reply", async () => {
+    const { executeScheduledTask } = await import("../../../src/app/services/scheduled-task-executor-service.js");
+
+    mocked.createMock
+      .mockResolvedValueOnce({
+        data: { id: "session-1", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: { id: "session-2", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
+        error: null,
+      });
+    mocked.promptAsyncMock.mockResolvedValue({ data: undefined, error: null });
+    const emptyReply = {
+      data: [createAssistantMessage("", { completed: true, stepFinishReason: "stop" })],
+      error: null,
+    };
+    mocked.messagesMock
+      .mockResolvedValueOnce(emptyReply)
+      .mockResolvedValueOnce(emptyReply)
+      .mockResolvedValueOnce(emptyReply)
+      .mockResolvedValueOnce(emptyReply)
+      .mockResolvedValueOnce({
+        data: [createAssistantMessage("Recovered on retry", { completed: true, stepFinishReason: "stop" })],
+        error: null,
+      });
+
+    vi.useFakeTimers();
+
+    const resultPromise = executeScheduledTask(createTask());
+
+    await vi.advanceTimersByTimeAsync(1500 + 5000 + 2000);
+
+    await expect(resultPromise).resolves.toMatchObject({
+      status: "success",
+      resultText: "Recovered on retry",
+      errorMessage: null,
+    });
+    expect(mocked.createMock).toHaveBeenCalledTimes(2);
+    expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-1" });
+    expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-2" });
+    expect(mocked.loggerWarnMock).toHaveBeenCalledWith(
+      expect.stringContaining("Task execution failed, retrying: id=task-1, attempt=1/3"),
+    );
+  });
+
+  it("retries and succeeds after a transient fetch failure", async () => {
+    const { executeScheduledTask } = await import("../../../src/app/services/scheduled-task-executor-service.js");
+
+    mocked.createMock
+      .mockResolvedValueOnce({
+        data: { id: "session-1", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: { id: "session-2", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
+        error: null,
+      });
+    mocked.promptAsyncMock.mockResolvedValue({ data: undefined, error: null });
+    mocked.messagesMock
+      .mockResolvedValueOnce({
+        data: null,
+        error: new Error("fetch failed"),
+      })
+      .mockResolvedValue({
+        data: [createAssistantMessage("Recovered after network glitch", { completed: true, stepFinishReason: "stop" })],
+        error: null,
+      });
+
+    vi.useFakeTimers();
+
+    const resultPromise = executeScheduledTask(createTask());
+
+    await vi.advanceTimersByTimeAsync(5000 + 2000);
+
+    await expect(resultPromise).resolves.toMatchObject({
+      status: "success",
+      resultText: "Recovered after network glitch",
+      errorMessage: null,
+    });
+    expect(mocked.createMock).toHaveBeenCalledTimes(2);
+    expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-1" });
+    expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-2" });
+    expect(mocked.loggerWarnMock).toHaveBeenCalledWith(
+      expect.stringContaining("Task execution failed, retrying: id=task-1, attempt=1/3, message=fetch failed"),
     );
   });
 
