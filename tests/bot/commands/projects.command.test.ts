@@ -35,7 +35,10 @@ vi.mock("../../../src/app/services/session-service.js", () => ({
 }));
 
 vi.mock("../../../src/app/managers/summary-aggregation-manager.js", () => ({
-  summaryAggregator: { clear: vi.fn() },
+  summaryAggregator: {
+    clear: vi.fn(),
+    removeAllListeners: vi.fn(),
+  },
 }));
 
 vi.mock("../../../src/bot/pinned/pinned-message-manager.js", () => ({

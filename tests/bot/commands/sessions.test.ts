@@ -58,6 +58,7 @@ vi.mock("../../../src/app/services/session-service.js", () => ({
 vi.mock("../../../src/app/managers/summary-aggregation-manager.js", () => ({
   summaryAggregator: {
     clear: mocked.clearSummaryMock,
+    removeAllListeners: vi.fn(),
   },
 }));
 
