@@ -14,7 +14,7 @@ $START_DELAY_SEC = 10
 $STALE_THRESHOLD_MIN = 30        # если лог не обновлялся >30 минут — бот завис
 $HUNG_CONSECUTIVE_LIMIT = 1      # сколько раз подряд лог должен быть stale, чтобы считать зависшим
 $GRACE_SEC = 60                  # при старте ждём столько, чтобы VBS-стек успел подняться (P1C)
-$OC_PORT = 4097                  # порт OpenCode-сервера из start-stack.bat (P1C)
+$OC_PORT = 4098                  # порт OpenCode-сервера из start-stack.bat (P1C)
 
 $LOCK_FILE = Join-Path $BOT_DIR ".bot-instance.lock"
 $HEARTBEAT_FILE = Join-Path $BOT_DIR "logs\watchdog-heartbeat.log"

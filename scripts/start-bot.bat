@@ -2,7 +2,7 @@
 title OpenCode Telegram Bot
 
 set "PROJECT_DIR=C:\Users\Student\Desktop\opencode-telegram-bot"
-set "OC_PORT=4097"
+set "OC_PORT=4098"
 
 cd /d "%PROJECT_DIR%"
 

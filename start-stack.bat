@@ -4,7 +4,7 @@ title OpenCode Stack
 chcp 1251 >nul
 cd /d "%~dp0"
 
-set "OC_PORT=4097"
+set "OC_PORT=4098"
 set "HTTP_PROXY=http://127.0.0.1:8888"
 set "HTTPS_PROXY=http://127.0.0.1:8888"
 set "NO_PROXY=127.0.0.1,localhost"
@@ -25,13 +25,13 @@ echo.
 :: After an OS reboot both the VBS Startup and the WatchdogSupervisor can
 :: invoke this script — the guard makes the second invocation a no-op and
 :: prevents the Telegram 409 Conflict (duplicate getUpdates) race.
+:: NOTE: guard logic lives in bot-guard.ps1. The old inline PowerShell in
+:: `for /f in ('...')` broke cmd.exe parsing (nested parens/pipes).
 set "BOT_ALIVE_PID="
-if exist "%LOCK_FILE%" (
-    for /f "delims=" %%p in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $l = Get-Content -LiteralPath '%LOCK_FILE%' -Raw | ConvertFrom-Json; $p = Get-Process -Id $l.pid -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -eq 'node') { Write-Output $l.pid } } catch {}"') do set "BOT_ALIVE_PID=%%p"
-)
+for /f "delims=" %%p in ('powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bot-guard.ps1" -LockFile "%LOCK_FILE%"') do set "BOT_ALIVE_PID=%%p"
 if defined BOT_ALIVE_PID (
-    echo [GUARD] Bot already running (PID !BOT_ALIVE_PID!). Skipping stack start.
-    echo [%date% %time%] BOT GUARD: already running (PID !BOT_ALIVE_PID!), stack skipped >> "%LOG%"
+    echo [GUARD] Bot already running PID !BOT_ALIVE_PID!. Skipping stack start.
+    echo [%date% %time%] BOT GUARD: already running PID !BOT_ALIVE_PID!, stack skipped >> "%LOG%"
     goto :end
 )
 echo       No live bot instance found. Continuing.
