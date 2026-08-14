@@ -1,7 +1,7 @@
 import type { ModelInfo } from "./model.js";
 import type { ProjectInfo } from "./project.js";
 import type { SessionDirectoryCacheInfo, SessionInfo } from "./session.js";
-import type { ScheduledTask } from "./scheduled-task.js";
+import type { QueuedScheduledTaskDelivery, ScheduledTask } from "./scheduled-task.js";
 
 export type ResponseStreamingMode = "edit" | "draft";
 
@@ -24,5 +24,6 @@ export interface Settings {
   sendDiffFileAttachments?: boolean;
   sessionDirectoryCache?: SessionDirectoryCacheInfo;
   scheduledTasks?: ScheduledTask[];
+  scheduledTaskDeliveries?: QueuedScheduledTaskDelivery[];
   scheduledTaskSessionIgnores?: ScheduledTaskSessionIgnoreInfo[];
 }

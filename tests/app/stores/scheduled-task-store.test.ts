@@ -50,13 +50,13 @@ describe("app/stores/scheduled-task-store", () => {
     tempHome = await mkdtemp(path.join(os.tmpdir(), "opencode-telegram-task-store-"));
     process.env.OPENCODE_TELEGRAM_HOME = tempHome;
     setRuntimeMode("installed");
-    __resetSettingsForTests();
+    await __resetSettingsForTests();
     await loadSettings();
   });
 
   afterEach(async () => {
     delete process.env.OPENCODE_TELEGRAM_HOME;
-    __resetSettingsForTests();
+    await __resetSettingsForTests();
     await rm(tempHome, { recursive: true, force: true });
   });
 

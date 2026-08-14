@@ -1,8 +1,12 @@
-import path from "node:path";
 import type { ModelInfo } from "../types/model.js";
 import type { ProjectInfo } from "../types/project.js";
 import type { SessionDirectoryCacheInfo, SessionInfo } from "../types/session.js";
-import { cloneScheduledTask, type ScheduledTask } from "../types/scheduled-task.js";
+import {
+  cloneScheduledTask,
+  cloneScheduledTaskDelivery,
+  type QueuedScheduledTaskDelivery,
+  type ScheduledTask,
+} from "../types/scheduled-task.js";
 import type {
   ResponseStreamingMode,
   ScheduledTaskSessionIgnoreInfo,
@@ -10,6 +14,7 @@ import type {
 } from "../types/settings.js";
 import { config } from "../../config.js";
 import { getRuntimePaths } from "../../runtime/paths.js";
+import { atomicWriteFile, recoverAtomicFile } from "../../utils/atomic-file.js";
 import { logger } from "../../utils/logger.js";
 
 function cloneScheduledTasks(tasks: ScheduledTask[] | undefined): ScheduledTask[] | undefined {
@@ -22,17 +27,26 @@ function cloneScheduledTaskSessionIgnores(
   return ignores?.map((ignore) => ({ ...ignore }));
 }
 
+function cloneScheduledTaskDeliveries(
+  deliveries: QueuedScheduledTaskDelivery[] | undefined,
+): QueuedScheduledTaskDelivery[] | undefined {
+  return deliveries?.map((delivery) => cloneScheduledTaskDelivery(delivery));
+}
+
 function getSettingsFilePath(): string {
   return getRuntimePaths().settingsFilePath;
 }
 
 async function readSettingsFile(): Promise<Settings> {
+  const settingsFilePath = getSettingsFilePath();
+  await recoverAtomicFile(settingsFilePath);
+
   try {
     const fs = await import("fs/promises");
-    const content = await fs.readFile(getSettingsFilePath(), "utf-8");
+    const content = await fs.readFile(settingsFilePath, "utf-8");
     return JSON.parse(content) as Settings;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") {
       logger.error("[SettingsManager] Error reading settings file:", error);
     }
     return {};
@@ -42,22 +56,22 @@ async function readSettingsFile(): Promise<Settings> {
 let settingsWriteQueue: Promise<void> = Promise.resolve();
 
 function writeSettingsFile(settings: Settings): Promise<void> {
-  settingsWriteQueue = settingsWriteQueue
-    .catch(() => {
-      // Keep write queue alive after failed writes.
-    })
-    .then(async () => {
-      try {
-        const fs = await import("fs/promises");
-        const settingsFilePath = getSettingsFilePath();
-        await fs.mkdir(path.dirname(settingsFilePath), { recursive: true });
-        await fs.writeFile(settingsFilePath, JSON.stringify(settings, null, 2));
-      } catch (err) {
-        logger.error("[SettingsManager] Error writing settings file:", err);
-      }
-    });
+  const serializedSettings = JSON.stringify(settings, null, 2);
+  const writeOperation = settingsWriteQueue.then(async () => {
+    await atomicWriteFile(getSettingsFilePath(), serializedSettings);
+  });
 
-  return settingsWriteQueue;
+  settingsWriteQueue = writeOperation.catch((error: unknown) => {
+    logger.debug("[SettingsManager] Previous settings write failed; continuing queue.", error);
+  });
+
+  return writeOperation;
+}
+
+function writeSettingsInBackground(): void {
+  void writeSettingsFile(currentSettings).catch((error: unknown) => {
+    logger.error("[SettingsManager] Error writing settings file:", error);
+  });
 }
 
 let currentSettings: Settings = {};
@@ -68,12 +82,12 @@ export function getCurrentProject(): ProjectInfo | undefined {
 
 export function setCurrentProject(projectInfo: ProjectInfo): void {
   currentSettings.currentProject = projectInfo;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function clearProject(): void {
   currentSettings.currentProject = undefined;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function getCurrentSession(): SessionInfo | undefined {
@@ -82,12 +96,12 @@ export function getCurrentSession(): SessionInfo | undefined {
 
 export function setCurrentSession(sessionInfo: SessionInfo): void {
   currentSettings.currentSession = sessionInfo;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function clearSession(): void {
   currentSettings.currentSession = undefined;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export type TtsMode = "off" | "all" | "auto";
@@ -98,7 +112,7 @@ export function getTtsMode(): TtsMode {
 
 export function setTtsMode(mode: TtsMode): void {
   currentSettings.ttsMode = mode;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function getCompactOutputMode(): boolean {
@@ -107,7 +121,7 @@ export function getCompactOutputMode(): boolean {
 
 export function setCompactOutputMode(enabled: boolean): void {
   currentSettings.compactOutputMode = enabled;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function getShowThinkingContent(): boolean {
@@ -116,7 +130,7 @@ export function getShowThinkingContent(): boolean {
 
 export function setShowThinkingContent(enabled: boolean): void {
   currentSettings.showThinkingContent = enabled;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function getShowAssistantRunFooter(): boolean {
@@ -125,7 +139,7 @@ export function getShowAssistantRunFooter(): boolean {
 
 export function setShowAssistantRunFooter(enabled: boolean): void {
   currentSettings.showAssistantRunFooter = enabled;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export type { ResponseStreamingMode };
@@ -136,7 +150,7 @@ export function getResponseStreamingMode(): ResponseStreamingMode {
 
 export function setResponseStreamingMode(mode: ResponseStreamingMode): void {
   currentSettings.responseStreamingMode = mode;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function getSendDiffFileAttachments(): boolean {
@@ -145,7 +159,7 @@ export function getSendDiffFileAttachments(): boolean {
 
 export function setSendDiffFileAttachments(enabled: boolean): void {
   currentSettings.sendDiffFileAttachments = enabled;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function getCurrentAgent(): string | undefined {
@@ -154,12 +168,12 @@ export function getCurrentAgent(): string | undefined {
 
 export function setCurrentAgent(agentName: string): void {
   currentSettings.currentAgent = agentName;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function clearCurrentAgent(): void {
   currentSettings.currentAgent = undefined;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function getCurrentModel(): ModelInfo | undefined {
@@ -168,12 +182,12 @@ export function getCurrentModel(): ModelInfo | undefined {
 
 export function setCurrentModel(modelInfo: ModelInfo): void {
   currentSettings.currentModel = modelInfo;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function clearCurrentModel(): void {
   currentSettings.currentModel = undefined;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function getPinnedMessageId(): number | undefined {
@@ -182,12 +196,12 @@ export function getPinnedMessageId(): number | undefined {
 
 export function setPinnedMessageId(messageId: number): void {
   currentSettings.pinnedMessageId = messageId;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function clearPinnedMessageId(): void {
   currentSettings.pinnedMessageId = undefined;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function getSessionDirectoryCache(): SessionDirectoryCacheInfo | undefined {
@@ -201,7 +215,7 @@ export function setSessionDirectoryCache(cache: SessionDirectoryCacheInfo): Prom
 
 export function clearSessionDirectoryCache(): void {
   currentSettings.sessionDirectoryCache = undefined;
-  void writeSettingsFile(currentSettings);
+  writeSettingsInBackground();
 }
 
 export function getScheduledTasks(): ScheduledTask[] {
@@ -211,6 +225,38 @@ export function getScheduledTasks(): ScheduledTask[] {
 export function setScheduledTasks(tasks: ScheduledTask[]): Promise<void> {
   currentSettings.scheduledTasks = cloneScheduledTasks(tasks);
   return writeSettingsFile(currentSettings);
+}
+
+export function getScheduledTaskDeliveries(): QueuedScheduledTaskDelivery[] {
+  return cloneScheduledTaskDeliveries(currentSettings.scheduledTaskDeliveries) ?? [];
+}
+
+export function addScheduledTaskDelivery(delivery: QueuedScheduledTaskDelivery): Promise<void> {
+  const deliveries = getScheduledTaskDeliveries();
+  deliveries.push(cloneScheduledTaskDelivery(delivery));
+  currentSettings.scheduledTaskDeliveries = deliveries;
+  return writeSettingsFile(currentSettings);
+}
+
+export function removeScheduledTaskDelivery(delivery: QueuedScheduledTaskDelivery): Promise<void> {
+  const deliveries = getScheduledTaskDeliveries();
+  const index = deliveries.findIndex(
+    (item) =>
+      item.taskId === delivery.taskId &&
+      item.runAt === delivery.runAt &&
+      item.status === delivery.status &&
+      item.notificationText === delivery.notificationText &&
+      item.resultText === delivery.resultText &&
+      item.footerText === delivery.footerText,
+  );
+
+  if (index >= 0) {
+    deliveries.splice(index, 1);
+    currentSettings.scheduledTaskDeliveries = deliveries;
+    return writeSettingsFile(currentSettings);
+  }
+
+  return Promise.resolve();
 }
 
 export function getScheduledTaskSessionIgnores(): ScheduledTaskSessionIgnoreInfo[] {
@@ -224,7 +270,8 @@ export function setScheduledTaskSessionIgnores(
   return writeSettingsFile(currentSettings);
 }
 
-export function __resetSettingsForTests(): void {
+export async function __resetSettingsForTests(): Promise<void> {
+  await settingsWriteQueue;
   currentSettings = {};
   settingsWriteQueue = Promise.resolve();
 }
@@ -326,12 +373,14 @@ export async function loadSettings(): Promise<void> {
 
   currentSettings = loadedSettings;
   currentSettings.scheduledTasks = cloneScheduledTasks(loadedSettings.scheduledTasks) ?? [];
+  currentSettings.scheduledTaskDeliveries =
+    cloneScheduledTaskDeliveries(loadedSettings.scheduledTaskDeliveries) ?? [];
   currentSettings.scheduledTaskSessionIgnores =
     cloneScheduledTaskSessionIgnores(loadedSettings.scheduledTaskSessionIgnores) ?? [];
 
   applyInitialSettingsPreset(config.bot.initialSettingsPreset);
 
   if (requiresRewrite) {
-    void writeSettingsFile(currentSettings);
+    await writeSettingsFile(currentSettings);
   }
 }

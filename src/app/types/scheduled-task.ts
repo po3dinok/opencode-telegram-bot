@@ -104,12 +104,18 @@ export interface ScheduledTaskExecutionResult {
 }
 
 export interface QueuedScheduledTaskDelivery {
-  taskId: string;
-  scheduleSummary: string;
-  prompt: string;
-  runAt: string;
-  status: "success" | "error";
-  notificationText: string;
-  resultText?: string;
-  footerText?: string;
+  readonly taskId: string;
+  readonly scheduleSummary: string;
+  readonly prompt: string;
+  readonly runAt: string;
+  readonly status: "success" | "error";
+  readonly notificationText: string;
+  readonly resultText?: string;
+  readonly footerText?: string;
+}
+
+export function cloneScheduledTaskDelivery(
+  delivery: QueuedScheduledTaskDelivery,
+): QueuedScheduledTaskDelivery {
+  return { ...delivery };
 }

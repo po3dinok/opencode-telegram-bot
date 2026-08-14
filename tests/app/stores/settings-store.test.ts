@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setRuntimeMode } from "../../../src/runtime/mode.js";
 import {
@@ -10,6 +10,7 @@ import {
   getSendDiffFileAttachments,
   getShowAssistantRunFooter,
   getShowThinkingContent,
+  getScheduledTaskDeliveries,
   getTtsMode,
   loadSettings,
   setCompactOutputMode,
@@ -17,6 +18,9 @@ import {
   setSendDiffFileAttachments,
   setShowAssistantRunFooter,
   setShowThinkingContent,
+  setScheduledTasks,
+  addScheduledTaskDelivery,
+  removeScheduledTaskDelivery,
 } from "../../../src/app/stores/settings-store.js";
 
 describe("app/stores/settings-store", () => {
@@ -27,12 +31,12 @@ describe("app/stores/settings-store", () => {
     tempHome = await mkdtemp(path.join(os.tmpdir(), "opencode-telegram-settings-store-"));
     process.env.OPENCODE_TELEGRAM_HOME = tempHome;
     setRuntimeMode("installed");
-    __resetSettingsForTests();
+    await __resetSettingsForTests();
   });
 
   afterEach(async () => {
     delete process.env.OPENCODE_TELEGRAM_HOME;
-    __resetSettingsForTests();
+    await __resetSettingsForTests();
     await rm(tempHome, { recursive: true, force: true });
   });
 
@@ -57,6 +61,20 @@ describe("app/stores/settings-store", () => {
     await loadSettings();
 
     expect(getCompactOutputMode()).toBe(false);
+  });
+
+  it("restores settings from the stable backup before reading on startup", async () => {
+    await writeFile(
+      path.join(tempHome, "settings.json.bak"),
+      JSON.stringify({ compactOutputMode: true }),
+    );
+
+    await loadSettings();
+
+    expect(getCompactOutputMode()).toBe(true);
+    expect(JSON.parse(await readFile(path.join(tempHome, "settings.json")))).toMatchObject({
+      compactOutputMode: true,
+    });
   });
 
   it("loads compact output mode from settings.json", async () => {
@@ -260,5 +278,81 @@ describe("app/stores/settings-store", () => {
       const settings = JSON.parse(await readFile(path.join(tempHome, "settings.json"), "utf-8"));
       expect(settings.responseStreamingMode).toBe("draft");
     });
+  });
+
+  it("serializes each scheduled task snapshot before enqueueing it", async () => {
+    await loadSettings();
+
+    const firstWrite = setScheduledTasks([]);
+    const secondWrite = setScheduledTasks([
+      {
+        id: "task-1",
+        title: "Latest task",
+        prompt: "run",
+        kind: "once",
+        runAt: "2026-08-14T12:00:00.000Z",
+        nextRunAt: "2026-08-14T12:00:00.000Z",
+        project: { name: "project", path: tempHome },
+        model: { providerID: "provider", modelID: "model" },
+        agent: "build",
+        variant: null,
+        lastStatus: "idle",
+        lastError: null,
+        lastRunAt: null,
+        runCount: 0,
+        createdAt: "2026-08-14T11:00:00.000Z",
+        updatedAt: "2026-08-14T11:00:00.000Z",
+      },
+    ]);
+
+    await firstWrite;
+    expect(JSON.parse(await readFile(path.join(tempHome, "settings.json"), "utf-8"))).toMatchObject({
+      scheduledTasks: [],
+    });
+
+    await secondWrite;
+
+    const settings = JSON.parse(await readFile(path.join(tempHome, "settings.json"), "utf-8"));
+    expect(settings.scheduledTasks).toHaveLength(1);
+    expect(settings.scheduledTasks[0].title).toBe("Latest task");
+  });
+
+  it("rejects an awaited write and lets later writes proceed", async () => {
+    await loadSettings();
+
+    await mkdir(path.join(tempHome, "settings.json"));
+
+    await expect(setScheduledTasks([])).rejects.toThrow();
+
+    await rm(path.join(tempHome, "settings.json"), { recursive: true });
+    await expect(setScheduledTasks([])).resolves.toBeUndefined();
+
+    expect(JSON.parse(await readFile(path.join(tempHome, "settings.json"), "utf-8"))).toMatchObject(
+      {
+        scheduledTasks: [],
+      },
+    );
+  });
+
+  it("persists scheduled task deliveries and removes only the acknowledged delivery", async () => {
+    await loadSettings();
+    const delivery = {
+      taskId: "task-1",
+      scheduleSummary: "Once",
+      prompt: "Run report",
+      runAt: "2026-08-14T12:00:00.000Z",
+      status: "success" as const,
+      notificationText: "Completed",
+      resultText: "Result",
+    };
+
+    await addScheduledTaskDelivery(delivery);
+    expect(getScheduledTaskDeliveries()).toEqual([delivery]);
+    expect(JSON.parse(await readFile(path.join(tempHome, "settings.json"), "utf-8"))).toMatchObject({
+      scheduledTaskDeliveries: [delivery],
+    });
+
+    await removeScheduledTaskDelivery(delivery);
+    expect(getScheduledTaskDeliveries()).toEqual([]);
   });
 });
