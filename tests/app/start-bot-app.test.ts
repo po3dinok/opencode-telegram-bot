@@ -101,6 +101,7 @@ function createBot() {
     api: {
       deleteWebhook: vi.fn().mockResolvedValue(undefined),
       getWebhookInfo: vi.fn().mockResolvedValue({ url: "" }),
+      sendMessage: vi.fn().mockResolvedValue({ message_id: 1 }),
     },
     start: vi.fn().mockImplementation(async ({ onStart }) => {
       onStart?.({ username: "test_bot" });

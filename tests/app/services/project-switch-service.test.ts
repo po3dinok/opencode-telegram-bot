@@ -30,7 +30,10 @@ vi.mock("../../../src/app/services/session-service.js", () => ({
   clearSession: mocked.clearSessionMock,
 }));
 vi.mock("../../../src/app/managers/summary-aggregation-manager.js", () => ({
-  summaryAggregator: { clear: mocked.summaryAggregatorClearMock },
+  summaryAggregator: {
+    clear: mocked.summaryAggregatorClearMock,
+    removeAllListeners: vi.fn(),
+  },
 }));
 vi.mock("../../../src/app/managers/interaction-manager.js", () => ({
   interactionManager: { clear: vi.fn() },
