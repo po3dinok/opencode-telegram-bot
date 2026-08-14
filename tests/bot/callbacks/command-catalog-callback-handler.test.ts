@@ -41,6 +41,7 @@ const mocked = vi.hoisted(() => ({
   },
   summaryAggregatorMock: {
     clear: vi.fn(),
+    removeAllListeners: vi.fn(),
   },
   ingestSessionInfoForCacheMock: vi.fn(),
 }));
