@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Context } from "grammy";
-import type { ScheduledTask } from "../../../src/app/types/scheduled-task.js";
+import type {
+  QueuedScheduledTaskDelivery,
+  ScheduledTask,
+} from "../../../src/app/types/scheduled-task.js";
 
 const mocked = vi.hoisted(() => ({
   tasks: [] as ScheduledTask[],
@@ -9,6 +12,8 @@ const mocked = vi.hoisted(() => ({
   replaceScheduledTasksMock: vi.fn(),
   removeScheduledTaskMock: vi.fn(),
   cleanupIgnoresMock: vi.fn(),
+  deliveries: [] as QueuedScheduledTaskDelivery[],
+  acknowledgeDeliveryMock: vi.fn(),
 }));
 
 function cloneTask(task: ScheduledTask): ScheduledTask {
@@ -16,6 +21,10 @@ function cloneTask(task: ScheduledTask): ScheduledTask {
     ...task,
     model: { ...task.model },
   };
+}
+
+function cloneDelivery(delivery: QueuedScheduledTaskDelivery): QueuedScheduledTaskDelivery {
+  return { ...delivery };
 }
 
 vi.mock("../../../src/config.js", () => ({
@@ -91,6 +100,22 @@ vi.mock("../../../src/app/stores/scheduled-task-store.js", () => ({
   }),
 }));
 
+vi.mock("../../../src/app/stores/settings-store.js", () => ({
+  getScheduledTaskDeliveries: vi.fn(() => mocked.deliveries.map((delivery) => cloneDelivery(delivery))),
+  addScheduledTaskDelivery: vi.fn(async (delivery: QueuedScheduledTaskDelivery) => {
+    mocked.deliveries.push(cloneDelivery(delivery));
+  }),
+  removeScheduledTaskDelivery: vi.fn(async (delivery: QueuedScheduledTaskDelivery) => {
+    await mocked.acknowledgeDeliveryMock(delivery);
+    const index = mocked.deliveries.findIndex(
+      (item) => JSON.stringify(item) === JSON.stringify(delivery),
+    );
+    if (index >= 0) {
+      mocked.deliveries.splice(index, 1);
+    }
+  }),
+}));
+
 function createTask(partial: Partial<ScheduledTask> = {}): ScheduledTask {
   const kind = partial.kind ?? "once";
 
@@ -159,6 +184,8 @@ describe("app/services/scheduled-task-runtime-service", () => {
 
   beforeEach(() => {
     mocked.tasks = [];
+    mocked.deliveries = [];
+    mocked.acknowledgeDeliveryMock.mockReset();
     mocked.executeScheduledTaskMock.mockReset();
     mocked.sendBotTextMock.mockReset();
     mocked.replaceScheduledTasksMock.mockReset();
@@ -262,6 +289,153 @@ describe("app/services/scheduled-task-runtime-service", () => {
         text: expect.stringContaining("Build · 🧠"),
       }),
     );
+
+    runtime.__resetForTests();
+    vi.useRealTimers();
+  });
+
+  it("reloads a failed delivery from the persisted outbox and removes it after a successful send", async () => {
+    ({ ScheduledTaskRuntime: ScheduledTaskRuntimeClass } =
+      await import("../../../src/app/services/scheduled-task-runtime-service.js"));
+    ({ foregroundSessionState } = await import("../../../src/app/managers/foreground-session-state-manager.js"));
+    foregroundSessionState.__resetForTests();
+
+    const firstRuntime = new ScheduledTaskRuntimeClass();
+    mocked.tasks = [createTask({ nextRunAt: "2026-03-16T09:59:00.000Z" })];
+    mocked.executeScheduledTaskMock.mockResolvedValue({
+      taskId: "task-1",
+      status: "success",
+      startedAt: "2026-03-16T10:00:00.000Z",
+      finishedAt: "2026-03-16T10:01:00.000Z",
+      resultText: "Persist me",
+      errorMessage: null,
+    });
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-16T10:00:00.000Z"));
+    await firstRuntime.initialize({ api: {} } as Bot<Context>, {
+      send: vi.fn().mockResolvedValue(false),
+    });
+    await vi.runAllTimersAsync();
+
+    expect(mocked.deliveries).toHaveLength(1);
+    firstRuntime.__resetForTests();
+
+    const secondSender = { send: vi.fn().mockResolvedValue(true) };
+    const secondRuntime = new ScheduledTaskRuntimeClass();
+    await secondRuntime.initialize({ api: {} } as Bot<Context>, secondSender);
+
+    expect(secondSender.send).toHaveBeenCalledWith(
+      expect.objectContaining({ resultText: "Persist me" }),
+    );
+    expect(mocked.deliveries).toHaveLength(0);
+
+    secondRuntime.__resetForTests();
+    vi.useRealTimers();
+  });
+
+  it("keeps a one-time task result in the outbox after the task is deleted", async () => {
+    ({ ScheduledTaskRuntime: ScheduledTaskRuntimeClass } =
+      await import("../../../src/app/services/scheduled-task-runtime-service.js"));
+    ({ foregroundSessionState } = await import("../../../src/app/managers/foreground-session-state-manager.js"));
+    foregroundSessionState.__resetForTests();
+
+    const runtime = new ScheduledTaskRuntimeClass();
+    mocked.tasks = [createTask({ nextRunAt: "2026-03-16T09:59:00.000Z" })];
+    mocked.executeScheduledTaskMock.mockResolvedValue({
+      taskId: "task-1",
+      status: "success",
+      startedAt: "2026-03-16T10:00:00.000Z",
+      finishedAt: "2026-03-16T10:01:00.000Z",
+      resultText: "Do not lose me",
+      errorMessage: null,
+    });
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-16T10:00:00.000Z"));
+    await runtime.initialize({ api: {} } as Bot<Context>, {
+      send: vi.fn().mockResolvedValue(false),
+    });
+    await vi.runAllTimersAsync();
+
+    expect(mocked.tasks).toHaveLength(0);
+    expect(mocked.deliveries[0]).toEqual(expect.objectContaining({ resultText: "Do not lose me" }));
+
+    runtime.__resetForTests();
+    vi.useRealTimers();
+  });
+
+  it("delivers concurrently completed tasks in FIFO order and acknowledges both", async () => {
+    ({ ScheduledTaskRuntime: ScheduledTaskRuntimeClass } =
+      await import("../../../src/app/services/scheduled-task-runtime-service.js"));
+    ({ foregroundSessionState } = await import("../../../src/app/managers/foreground-session-state-manager.js"));
+    foregroundSessionState.__resetForTests();
+
+    const runtime = new ScheduledTaskRuntimeClass();
+    mocked.tasks = [createTask({ id: "task-1" }), createTask({ id: "task-2" })];
+    mocked.executeScheduledTaskMock.mockImplementation(async (task: ScheduledTask) => ({
+      taskId: task.id,
+      status: "success",
+      startedAt: "2026-03-16T10:00:00.000Z",
+      finishedAt: "2026-03-16T10:01:00.000Z",
+      resultText: task.id,
+      errorMessage: null,
+    }));
+
+    const sentTaskIds: string[] = [];
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-16T10:00:00.000Z"));
+    await runtime.initialize({ api: {} } as Bot<Context>, {
+      send: vi.fn(async (delivery) => {
+        sentTaskIds.push(delivery.taskId);
+        return true;
+      }),
+    });
+    await vi.runAllTimersAsync();
+
+    expect(sentTaskIds).toEqual(["task-1", "task-2"]);
+    expect(mocked.deliveries).toEqual([]);
+
+    runtime.__resetForTests();
+    vi.useRealTimers();
+  });
+
+  it("retains a delivered result when acknowledgement persistence fails and retries it", async () => {
+    ({ ScheduledTaskRuntime: ScheduledTaskRuntimeClass } =
+      await import("../../../src/app/services/scheduled-task-runtime-service.js"));
+    ({ foregroundSessionState } = await import("../../../src/app/managers/foreground-session-state-manager.js"));
+    foregroundSessionState.__resetForTests();
+
+    const delivery: QueuedScheduledTaskDelivery = {
+      taskId: "task-1",
+      scheduleSummary: "Once",
+      prompt: "Run report",
+      runAt: "2026-03-16T10:01:00.000Z",
+      status: "success",
+      notificationText: "Completed",
+      resultText: "Result",
+    };
+    mocked.deliveries = [delivery];
+    mocked.acknowledgeDeliveryMock.mockRejectedValueOnce(new Error("ack write failed"));
+
+    const sentTaskIds: string[] = [];
+    const runtime = new ScheduledTaskRuntimeClass();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-16T10:01:00.000Z"));
+    await runtime.initialize({ api: {} } as Bot<Context>, {
+      send: vi.fn(async (queuedDelivery) => {
+        sentTaskIds.push(queuedDelivery.taskId);
+        return true;
+      }),
+    });
+
+    expect(sentTaskIds).toEqual(["task-1"]);
+    expect(mocked.deliveries).toEqual([delivery]);
+
+    await runtime.flushDeferredDeliveries();
+
+    expect(sentTaskIds).toEqual(["task-1", "task-1"]);
+    expect(mocked.deliveries).toEqual([]);
 
     runtime.__resetForTests();
     vi.useRealTimers();

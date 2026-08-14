@@ -15,6 +15,11 @@ import {
   replaceScheduledTasks,
   updateScheduledTask,
 } from "../stores/scheduled-task-store.js";
+import {
+  addScheduledTaskDelivery,
+  getScheduledTaskDeliveries,
+  removeScheduledTaskDelivery,
+} from "../stores/settings-store.js";
 import type { QueuedScheduledTaskDelivery, ScheduledTask } from "../types/scheduled-task.js";
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
@@ -108,6 +113,7 @@ export class ScheduledTaskRuntime {
     }
 
     this.initialized = true;
+    this.deliveryQueue = getScheduledTaskDeliveries();
     await cleanupScheduledTaskSessionIgnores();
     await this.recoverTasksOnStartup();
     await this.flushDeferredDeliveries();
@@ -129,7 +135,6 @@ export class ScheduledTaskRuntime {
     }
 
     this.runningTaskIds.delete(taskId);
-    this.deliveryQueue = this.deliveryQueue.filter((delivery) => delivery.taskId !== taskId);
   }
 
   async flushDeferredDeliveries(): Promise<void> {
@@ -153,7 +158,16 @@ export class ScheduledTaskRuntime {
           break;
         }
 
-        this.deliveryQueue.shift();
+        try {
+          await removeScheduledTaskDelivery(nextDelivery);
+          this.deliveryQueue.shift();
+        } catch (error) {
+          logger.error(
+            `[ScheduledTaskRuntime] Failed to acknowledge delivery: id=${nextDelivery.taskId}`,
+            error,
+          );
+          break;
+        }
       }
     } finally {
       this.flushInProgress = false;
@@ -377,9 +391,9 @@ export class ScheduledTaskRuntime {
     const delivery = buildSuccessDelivery(task, startedAt, finishedAt, resultText);
 
     if (task.kind === "once") {
+      await this.enqueueDelivery(delivery);
       await removeScheduledTask(task.id);
       this.removeTask(task.id);
-      await this.enqueueDelivery(delivery);
       return;
     }
 
@@ -442,16 +456,12 @@ export class ScheduledTaskRuntime {
   }
 
   private async enqueueDelivery(delivery: QueuedScheduledTaskDelivery): Promise<void> {
-    if (
-      this.deliveryQueue.length === 0 &&
-      !this.flushInProgress &&
-      !foregroundSessionState.isBusy() &&
-      (await this.sendDelivery(delivery))
-    ) {
-      return;
-    }
-
+    await addScheduledTaskDelivery(delivery);
     this.deliveryQueue.push(delivery);
+
+    if (!this.flushInProgress && !foregroundSessionState.isBusy()) {
+      await this.flushDeferredDeliveries();
+    }
   }
 
   private async sendDelivery(delivery: QueuedScheduledTaskDelivery): Promise<boolean> {
