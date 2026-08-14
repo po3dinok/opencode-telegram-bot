@@ -5,6 +5,7 @@ import { Bot, Context, InputFile } from "grammy";
 import { config } from "../../config.js";
 import { t } from "../../i18n/index.js";
 import { summaryAggregator } from "../../app/managers/summary-aggregation-manager.js";
+import type { SummaryAggregatorEvents } from "../../app/managers/summary-aggregation-manager.js";
 import type { ToolInfo } from "../../app/managers/summary-aggregator-types.js";
 import { formatCompactToolActivity, formatToolInfo } from "../../app/formatters/summary-formatter.js";
 import {
@@ -88,6 +89,7 @@ import { clearAllInteractionState } from "../../app/managers/interaction-manager
 import { getStoredAgent, resolveProjectAgent } from "../../app/services/agent-selection-service.js";
 import { getStoredModel } from "../../app/services/model-selection-service.js";
 import { stopEventListening, subscribeToEvents } from "../../opencode/events.js";
+import { waitForEventSubscriptionReady } from "../../opencode/events.js";
 import { opencodeClient } from "../../opencode/client.js";
 import { isFreeUsageError, isModelLimitError } from "../../opencode/error-detection.js";
 import { ipRotationManager } from "./ip-rotation-manager.js";
@@ -116,6 +118,8 @@ type EventStreamItem = {
   type: string;
   properties: Record<string, unknown>;
 };
+
+type SummaryAggregatorListenerDisposer = () => void;
 
 export interface BotEventSubscriptionService {
   ensureEventSubscription(directory: string): Promise<void>;
@@ -147,6 +151,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
   /** Guards against duplicate summaryAggregator.on() registrations across
    *  concurrent ensureEventSubscription calls (race on startup). */
   private handlersRegistered = false;
+  private readonly summaryAggregatorListenerDisposers: SummaryAggregatorListenerDisposer[] = [];
 
   constructor() {
     this.toolMessageBatcher = new ToolMessageBatcher({
@@ -410,6 +415,9 @@ class EventSubscriptionService implements BotEventSubscriptionService {
   }
 
   clearRuntimeState(reason: string): void {
+    for (const dispose of this.summaryAggregatorListenerDisposers.splice(0)) {
+      dispose();
+    }
     backgroundSessionTracker.clear();
     this.nextDraftId = 1;
     this.clearAllResponseStreams(reason);
@@ -423,6 +431,14 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     this.sessionCompletionTasks.clear();
     assistantRunState.clearAll(reason);
     this.handlersRegistered = false;
+  }
+
+  private registerSummaryAggregatorListener<K extends keyof SummaryAggregatorEvents>(
+    event: K,
+    handler: (...args: SummaryAggregatorEvents[K]) => void,
+  ): void {
+    summaryAggregator.on(event, handler);
+    this.summaryAggregatorListenerDisposers.push(() => summaryAggregator.off(event, handler));
   }
 
   cleanup(reason: string): void {
@@ -450,7 +466,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     if (!this.handlersRegistered) {
       this.handlersRegistered = true;
 
-      summaryAggregator.on("cleared", () => {
+      this.registerSummaryAggregatorListener("cleared", () => {
         this.toolMessageBatcher.clearAll("summary_aggregator_clear");
         this.toolCallStreamer.clearAll("summary_aggregator_clear");
         this.clearAllResponseStreams("summary_aggregator_clear");
@@ -460,7 +476,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         this.thinkingStreamingPayloads.clear();
       });
 
-      summaryAggregator.on("partial", (sessionId, messageId, messageText) => {
+      this.registerSummaryAggregatorListener("partial", (sessionId, messageId, messageText) => {
         if (!this.botInstance || !this.chatIdInstance) {
           return;
         }
@@ -505,7 +521,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         this.enqueueAssistantResponse(sessionId, messageId, preparedStreamPayload);
       });
 
-      summaryAggregator.on("complete", (sessionId, messageId, messageText, completionInfo) => {
+      this.registerSummaryAggregatorListener("complete", (sessionId, messageId, messageText, completionInfo) => {
       void this.enqueueSessionCompletionTask(sessionId, async () => {
         if (!this.botInstance || !this.chatIdInstance) {
           logger.error("Bot or chat ID not available for sending message");
@@ -609,9 +625,9 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
     // External user input notifications are disabled — no Telegram message sent for
     // text typed in another OpenCode client. The aggregator still tracks it internally.
-    summaryAggregator.on("externalUserInput", async () => {});
+    this.registerSummaryAggregatorListener("externalUserInput", async () => {});
 
-    summaryAggregator.on("rootToolUpdate", (toolInfo) => {
+    this.registerSummaryAggregatorListener("rootToolUpdate", (toolInfo) => {
       if (!isCompactProgressMode()) {
         return;
       }
@@ -631,7 +647,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.on("tool", async (toolInfo) => {
+    this.registerSummaryAggregatorListener("tool", async (toolInfo) => {
       if (!this.botInstance || !this.chatIdInstance) {
         logger.error("Bot or chat ID not available for sending tool notification");
         return;
@@ -682,7 +698,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.on("subagent", async (sessionId, subagents) => {
+    this.registerSummaryAggregatorListener("subagent", async (sessionId, subagents) => {
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -750,7 +766,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
     });
 
-    summaryAggregator.on("toolFile", async (fileInfo) => {
+    this.registerSummaryAggregatorListener("toolFile", async (fileInfo) => {
       if (!this.botInstance || !this.chatIdInstance) {
         logger.error("Bot or chat ID not available for sending file");
         return;
@@ -784,7 +800,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.on("question", async (questions, requestID, sessionId) => {
+    this.registerSummaryAggregatorListener("question", async (questions, requestID, sessionId) => {
       if (!this.botInstance || !this.chatIdInstance) {
         logger.error("Bot or chat ID not available for showing questions");
         return;
@@ -820,7 +836,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       await showCurrentQuestion(this.botInstance.api, this.chatIdInstance);
     });
 
-    summaryAggregator.on("questionError", async () => {
+    this.registerSummaryAggregatorListener("questionError", async () => {
       logger.info("[Bot] Question tool failed, clearing active poll and deleting messages");
 
       const messageIds = questionManager.getMessageIds();
@@ -835,7 +851,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       clearAllInteractionState("question_error");
     });
 
-    summaryAggregator.on("permission", async (request) => {
+    this.registerSummaryAggregatorListener("permission", async (request) => {
       if (!this.botInstance || !this.chatIdInstance) {
         logger.error("Bot or chat ID not available for showing permission request");
         return;
@@ -863,7 +879,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       await showPermissionRequest(this.botInstance.api, this.chatIdInstance, request);
     });
 
-    summaryAggregator.on("thinking", async (update) => {
+    this.registerSummaryAggregatorListener("thinking", async (update) => {
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -922,7 +938,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.on("thinkingFinished", (sessionId, messageId) => {
+    this.registerSummaryAggregatorListener("thinkingFinished", (sessionId, messageId) => {
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -938,7 +954,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       });
     });
 
-    summaryAggregator.on("tokens", async (tokens, isCompleted) => {
+    this.registerSummaryAggregatorListener("tokens", async (tokens, isCompleted) => {
       if (!pinnedMessageManager.isInitialized()) {
         return;
       }
@@ -969,7 +985,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.on("cost", async (cost) => {
+    this.registerSummaryAggregatorListener("cost", async (cost) => {
       if (!pinnedMessageManager.isInitialized()) {
         return;
       }
@@ -982,7 +998,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.on("sessionCompacted", async (sessionId, directory) => {
+    this.registerSummaryAggregatorListener("sessionCompacted", async (sessionId, directory) => {
       if (!pinnedMessageManager.isInitialized()) {
         return;
       }
@@ -995,7 +1011,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.on("sessionIdle", async (sessionId) => {
+    this.registerSummaryAggregatorListener("sessionIdle", async (sessionId) => {
       await markAttachedSessionIdle(sessionId);
       await this.sessionCompletionTasks.get(sessionId)?.catch(() => undefined);
 
@@ -1049,7 +1065,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.on("sessionError", async (sessionId, message) => {
+    this.registerSummaryAggregatorListener("sessionError", async (sessionId, message) => {
       await markAttachedSessionIdle(sessionId);
       if (!this.botInstance || !this.chatIdInstance) {
         clearPromptResponseMode(sessionId);
@@ -1181,7 +1197,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       await scheduledTaskRuntime.flushDeferredDeliveries();
     });
 
-    summaryAggregator.on("sessionRetry", async ({ sessionId, message }) => {
+    this.registerSummaryAggregatorListener("sessionRetry", async ({ sessionId, message }) => {
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -1279,7 +1295,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       this.toolCallStreamer.replaceByPrefix(sessionId, SESSION_RETRY_PREFIX, retryMessage);
     });
 
-    summaryAggregator.on("sessionDiff", async (sessionId, diffs) => {
+    this.registerSummaryAggregatorListener("sessionDiff", async (sessionId, diffs) => {
       if (isCompactProgressMode()) {
         for (const diff of diffs) {
           this.compactProgressStreamer.addFileChange(sessionId, diff.file);
@@ -1297,7 +1313,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
     });
 
-    summaryAggregator.on("fileChange", (change) => {
+    this.registerSummaryAggregatorListener("fileChange", (change) => {
       if (isCompactProgressMode()) {
         const currentSession = getCurrentSession();
         if (currentSession) {
@@ -1359,6 +1375,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     }).catch((err) => {
       logger.error("Failed to subscribe to events:", err);
     });
+    await waitForEventSubscriptionReady(directory);
 
     // Crash recovery: if the session is busy and we have a subagent snapshot,
     // the bot likely restarted while subagents were running.

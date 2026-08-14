@@ -10,11 +10,13 @@ import { resetSingletonState } from "../../helpers/reset-singleton-state.js";
 const mocked = vi.hoisted(() => ({
   subscribeToEvents: vi.fn(),
   stopEventListening: vi.fn(),
+  waitForEventSubscriptionReady: vi.fn(),
 }));
 
 vi.mock("../../../src/opencode/events.js", () => ({
   subscribeToEvents: mocked.subscribeToEvents,
   stopEventListening: mocked.stopEventListening,
+  waitForEventSubscriptionReady: mocked.waitForEventSubscriptionReady,
 }));
 
 type FakeBotApi = {
@@ -135,6 +137,24 @@ function emitSessionIdle(summaryAggregator: { processEvent(event: Event): void }
   } as unknown as Event);
 }
 
+function createDeferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolvePromise: (() => void) | undefined;
+  const promise = new Promise<void>((resolve) => {
+    resolvePromise = resolve;
+  });
+
+  return {
+    promise,
+    resolve: () => {
+      if (!resolvePromise) {
+        throw new Error("Deferred promise was not initialized");
+      }
+
+      resolvePromise();
+    },
+  };
+}
+
 describe("bot/services/event-subscription-service", () => {
   let tempHome: string;
   let activeService: { cleanup(reason: string): void } | null = null;
@@ -151,10 +171,12 @@ describe("bot/services/event-subscription-service", () => {
 
     mocked.subscribeToEvents.mockReset();
     mocked.stopEventListening.mockReset();
+    mocked.waitForEventSubscriptionReady.mockReset();
     mocked.subscribeToEvents.mockResolvedValue(undefined);
+    mocked.waitForEventSubscriptionReady.mockResolvedValue(undefined);
 
     const settingsStore = await import("../../../src/app/stores/settings-store.js");
-    settingsStore.__resetSettingsForTests();
+    await settingsStore.__resetSettingsForTests();
     await resetSingletonState();
   });
 
@@ -163,7 +185,7 @@ describe("bot/services/event-subscription-service", () => {
     activeService = null;
 
     const settingsStore = await import("../../../src/app/stores/settings-store.js");
-    settingsStore.__resetSettingsForTests();
+    await settingsStore.__resetSettingsForTests();
     vi.unstubAllEnvs();
     await rm(tempHome, { recursive: true, force: true });
   });
@@ -178,6 +200,7 @@ describe("bot/services/event-subscription-service", () => {
     } = {},
   ): Promise<{
     api: FakeBotApi;
+    service: { cleanup(reason: string): void };
     summaryAggregator: { setSession(sessionId: string): void; processEvent(event: Event): void };
   }> {
     const [
@@ -222,8 +245,31 @@ describe("bot/services/event-subscription-service", () => {
     summaryAggregator.setSession("session-1");
     emitAssistantMessage(summaryAggregator);
 
-    return { api, summaryAggregator };
+    return { api, service, summaryAggregator };
   }
+
+  it("waits for event stream readiness before resolving the subscription", async () => {
+    const readiness = createDeferred();
+    mocked.waitForEventSubscriptionReady.mockReturnValue(readiness.promise);
+
+    let settled = false;
+    const setupPromise = setupService(false).then(() => {
+      settled = true;
+    });
+
+    await vi.waitFor(
+      () => {
+        expect(mocked.subscribeToEvents).toHaveBeenCalledWith("D:/repo", expect.any(Function));
+      },
+      { timeout: 5000 },
+    );
+    expect(settled).toBe(false);
+    expect(mocked.waitForEventSubscriptionReady).toHaveBeenCalledWith("D:/repo");
+
+    readiness.resolve();
+    await setupPromise;
+    expect(settled).toBe(true);
+  });
 
   it("sends write tool output as a document attachment when diff files are enabled", async () => {
     const { api, summaryAggregator } = await setupService(true);
@@ -356,5 +402,29 @@ describe("bot/services/event-subscription-service", () => {
     expect(api.sendMessage.mock.calls[0][2]).toEqual({ disable_notification: true });
     expect(api.sendMessage.mock.calls[1][1]).toContain("test-provider/test-model");
     expect(api.sendMessageDraft).not.toHaveBeenCalled();
+  });
+
+  it("removes only owned summary listeners across cleanup and reinitialization", async () => {
+    const first = await setupService(false);
+    const { summaryAggregator } = await import(
+      "../../../src/app/managers/summary-aggregation-manager.js"
+    );
+    const externalPartialListener = vi.fn();
+
+    summaryAggregator.on("partial", externalPartialListener);
+    expect(summaryAggregator.listenerCount("partial")).toBe(2);
+
+    first.service.cleanup("test_cleanup");
+    expect(summaryAggregator.listenerCount("partial")).toBe(1);
+
+    first.service.cleanup("test_cleanup_again");
+    expect(summaryAggregator.listenerCount("partial")).toBe(1);
+
+    const second = await setupService(false);
+    expect(summaryAggregator.listenerCount("partial")).toBe(2);
+
+    second.service.cleanup("test_cleanup_second_service");
+    expect(summaryAggregator.listenerCount("partial")).toBe(1);
+    expect(externalPartialListener).not.toHaveBeenCalled();
   });
 });
