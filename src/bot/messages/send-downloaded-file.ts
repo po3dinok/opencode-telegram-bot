@@ -2,6 +2,7 @@ import { Context, InputFile } from "grammy";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { formatFileSize } from "../../app/services/file-download-service.js";
+import { resolveProjectPath } from "../../app/services/project-path-access-service.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
 
@@ -22,7 +23,13 @@ export async function sendDownloadedFile(
   options?: { announce?: boolean },
 ): Promise<boolean> {
   try {
-    const stat = await fs.stat(filePath).catch(() => null);
+    const canonicalFilePath = await resolveProjectPath(filePath);
+    if (canonicalFilePath === null) {
+      await ctx.reply(`❌ ${t("ls.access_denied")}`);
+      return false;
+    }
+
+    const stat = await fs.stat(canonicalFilePath).catch(() => null);
     if (!stat) {
       await ctx.reply(`❌ ${t("commands.download.not_found")}: <code>${escapeHtml(filePath)}</code>`, {
         parse_mode: "HTML",
@@ -44,7 +51,7 @@ export async function sendDownloadedFile(
       return false;
     }
 
-    const fileName = path.basename(filePath);
+    const fileName = path.basename(canonicalFilePath);
 
     if (options?.announce !== false) {
       await ctx.reply(`📥 ${t("commands.download.downloading")} <code>${escapeHtml(fileName)}</code>`, {
@@ -52,7 +59,7 @@ export async function sendDownloadedFile(
       });
     }
 
-    const fileContent = await fs.readFile(filePath);
+    const fileContent = await fs.readFile(canonicalFilePath);
     const caption =
       `📄 <code>${escapeHtml(fileName)}</code>\n` +
       `${t("commands.download.size")}: ${formatFileSize(stat.size)}\n` +
@@ -63,7 +70,7 @@ export async function sendDownloadedFile(
       parse_mode: "HTML",
     });
 
-    logger.info(`[Download] User ${ctx.from?.id} downloaded file: ${filePath}`);
+    logger.info(`[Download] User ${ctx.from?.id} downloaded file: ${canonicalFilePath}`);
     return true;
   } catch (error) {
     logger.error("[Download] Error:", error);
