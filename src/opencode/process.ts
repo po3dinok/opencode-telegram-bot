@@ -113,9 +113,8 @@ export function createOpencodeServeSpawnCommand(
 export function startLocalOpencodeServer(target: LocalOpencodeTarget): ChildProcess {
   const spawnCommand = createOpencodeServeSpawnCommand(target);
 
-  // Copy process env and strip server password so the spawned server runs without auth.
+  // Copy process env so the spawned server inherits the configured environment.
   const childEnv: Record<string, string> = { ...process.env } as Record<string, string>;
-  delete childEnv.OPENCODE_SERVER_PASSWORD;
 
   // Forward proxy env vars so the spawned server inherits proxy settings.
   // If TELEGRAM_PROXY_URL is set and HTTP_PROXY/HTTPS_PROXY aren't already

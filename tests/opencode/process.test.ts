@@ -1,16 +1,74 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as path from "node:path";
 import * as fs from "node:fs";
 import * as os from "node:os";
 
+const spawnMock = vi.hoisted(() => vi.fn());
+
+vi.mock("node:child_process", async () => {
+  const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+  return { ...actual, spawn: spawnMock };
+});
+
 import {
   createOpencodeServeSpawnCommand,
   findUnixListeningPidInSs,
   findWindowsListeningPidInNetstat,
+  startLocalOpencodeServer,
 } from "../../src/opencode/process.js";
 
 describe("opencode/process", () => {
+  afterEach(() => {
+    delete process.env.OPENCODE_SERVER_PASSWORD;
+    delete process.env.TELEGRAM_PROXY_URL;
+    delete process.env.HTTP_PROXY;
+    delete process.env.HTTPS_PROXY;
+    delete process.env.NO_PROXY;
+    spawnMock.mockReset();
+  });
+
+  it("passes the configured server password to the spawned process", () => {
+    process.env.OPENCODE_SERVER_PASSWORD = "test-password";
+    spawnMock.mockReturnValue({ pid: 123 });
+
+    startLocalOpencodeServer({ host: "localhost", port: 4096 });
+
+    expect(spawnMock).toHaveBeenCalledWith(
+      expect.any(String),
+      ["serve", "--port", "4096"],
+      expect.objectContaining({
+        env: expect.objectContaining({ OPENCODE_SERVER_PASSWORD: "test-password" }),
+      }),
+    );
+  });
+
+  it("does not add a server password when none is configured", () => {
+    spawnMock.mockReturnValue({ pid: 123 });
+
+    startLocalOpencodeServer({ host: "localhost", port: 4096 });
+
+    expect(spawnMock.mock.calls[0]?.[2]?.env).not.toHaveProperty("OPENCODE_SERVER_PASSWORD");
+  });
+
+  it("keeps proxy environment normalization unchanged", () => {
+    process.env.TELEGRAM_PROXY_URL = "socks5://proxy.example:1080";
+    process.env.HTTP_PROXY = "  http://http-proxy.example:8080  ";
+    process.env.HTTPS_PROXY = "  ";
+    process.env.NO_PROXY = "  localhost  ";
+    spawnMock.mockReturnValue({ pid: 123 });
+
+    startLocalOpencodeServer({ host: "localhost", port: 4096 });
+
+    expect(spawnMock.mock.calls[0]?.[2]?.env).toEqual(
+      expect.objectContaining({
+        HTTP_PROXY: "http://http-proxy.example:8080",
+        HTTPS_PROXY: "socks5://proxy.example:1080",
+        NO_PROXY: "localhost",
+      }),
+    );
+  });
+
   it("matches the exact local port on Windows netstat output", async () => {
     const stdout = [
       "  TCP    127.0.0.1:40960      0.0.0.0:0      LISTENING       1111",
