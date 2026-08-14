@@ -36,6 +36,16 @@ vi.mock("../../../src/opencode/client.js", () => ({
   },
 }));
 
+// opencodeReadyLifecycle.isReady() gates prompt processing (prompt.ts).
+// Tests exercise the happy path, so the lifecycle must report ready.
+vi.mock("../../../src/opencode/ready-lifecycle.js", () => ({
+  opencodeReadyLifecycle: {
+    isReady: () => true,
+    notifyReady: vi.fn(),
+    notifyUnavailable: vi.fn(),
+  },
+}));
+
 vi.mock("../../../src/app/services/session-service.js", () => ({
   getCurrentSession: vi.fn(() => mocked.currentSession),
   setCurrentSession: vi.fn(),
@@ -89,6 +99,7 @@ vi.mock("../../../src/app/managers/summary-aggregation-manager.js", () => ({
     setSession: mocked.setSessionSummaryMock,
     setBotAndChatId: mocked.setBotAndChatIdMock,
     clear: vi.fn(),
+    removeAllListeners: vi.fn(),
   },
 }));
 
