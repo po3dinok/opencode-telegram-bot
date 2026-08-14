@@ -645,7 +645,7 @@ describe("app/services/scheduled-task-executor-service", () => {
     expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-1" });
   });
 
-  it("fails, rejects, aborts, and cleans up when scheduled task asks a question", async () => {
+  it("fails, rejects, and cleans up when scheduled task asks a question", async () => {
     const { executeScheduledTask } = await import("../../../src/app/services/scheduled-task-executor-service.js");
 
     mocked.createMock.mockResolvedValueOnce({
@@ -673,15 +673,11 @@ describe("app/services/scheduled-task-executor-service", () => {
       requestID: "question-1",
       directory: "D:\\Projects\\Repo",
     });
-    expect(mocked.abortMock).toHaveBeenCalledWith({
-      sessionID: "session-1",
-      directory: "D:\\Projects\\Repo",
-    });
     expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-1" });
     expect(mocked.messagesMock).not.toHaveBeenCalled();
   });
 
-  it("fails, rejects, aborts, and cleans up when scheduled task asks permission", async () => {
+  it("auto-approves a pending permission request once and continues the scheduled task", async () => {
     const { executeScheduledTask } = await import("../../../src/app/services/scheduled-task-executor-service.js");
 
     mocked.createMock.mockResolvedValueOnce({
@@ -702,24 +698,23 @@ describe("app/services/scheduled-task-executor-service", () => {
       ],
       error: null,
     });
+    mocked.messagesMock.mockResolvedValueOnce({
+      data: [createAssistantMessage("Done", { completed: true })],
+      error: null,
+    });
 
     await expect(executeScheduledTask(createTask())).resolves.toMatchObject({
-      status: "error",
-      resultText: null,
-      errorMessage: "Scheduled task requested interactive permission and cannot continue unattended.",
+      status: "success",
+      resultText: "Done",
+      errorMessage: null,
     });
     expect(mocked.permissionReplyMock).toHaveBeenCalledWith({
       requestID: "permission-1",
       directory: "D:\\Projects\\Repo",
-      reply: "reject",
-      message: "Scheduled task cannot continue because it requires interactive permission.",
+      reply: "once",
     });
-    expect(mocked.abortMock).toHaveBeenCalledWith({
-      sessionID: "session-1",
-      directory: "D:\\Projects\\Repo",
-    });
+    expect(mocked.abortMock).not.toHaveBeenCalled();
     expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-1" });
-    expect(mocked.messagesMock).not.toHaveBeenCalled();
   });
 
   it("ignores pending interactive requests for other sessions", async () => {

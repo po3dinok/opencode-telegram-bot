@@ -73,7 +73,9 @@ describe("app/services/scheduled-task-schedule-parser-service", () => {
       error: null,
     });
 
-    const result = await parseTaskSchedule("every 5 minutes", "D:/Projects/Repo");
+    // "every 5 minutes" matches the simple local fast path (no LLM), so use a
+    // phrase that forces the LLM JSON path under test.
+    const result = await parseTaskSchedule("run the health check every 5 minutes", "D:/Projects/Repo");
 
     expect(result).toEqual({
       kind: "cron",
