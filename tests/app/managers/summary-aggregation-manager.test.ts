@@ -22,23 +22,23 @@ describe("summary/aggregator", () => {
     mocked.getCurrentProjectMock.mockReset();
     mocked.getCurrentProjectMock.mockReturnValue({ id: "p1", worktree: "D:/repo", name: "repo" });
     summaryAggregator.clear();
-    summaryAggregator.setOnCleared(() => {});
-    summaryAggregator.setOnTool(() => {});
-    summaryAggregator.setOnRootToolUpdate(() => {});
-    summaryAggregator.setOnToolFile(() => {});
-    summaryAggregator.setOnPartial(() => {});
-    summaryAggregator.setOnExternalUserInput(() => {});
-    summaryAggregator.setOnThinking(() => {});
-    summaryAggregator.setOnThinkingFinished(() => {});
-    summaryAggregator.setOnSubagent(() => {});
-    summaryAggregator.setOnSessionIdle(() => {});
-    summaryAggregator.setOnSessionError(() => {});
-    summaryAggregator.setOnSessionRetry(() => {});
+    summaryAggregator.on("cleared", () => {});
+    summaryAggregator.on("tool", () => {});
+    summaryAggregator.on("rootToolUpdate", () => {});
+    summaryAggregator.on("toolFile", () => {});
+    summaryAggregator.on("partial", () => {});
+    summaryAggregator.on("externalUserInput", () => {});
+    summaryAggregator.on("thinking", () => {});
+    summaryAggregator.on("thinkingFinished", () => {});
+    summaryAggregator.on("subagent", () => {});
+    summaryAggregator.on("sessionIdle", () => {});
+    summaryAggregator.on("sessionError", () => {});
+    summaryAggregator.on("sessionRetry", () => {});
   });
 
   it("invokes onCleared callback when aggregator is cleared", () => {
     const onCleared = vi.fn();
-    summaryAggregator.setOnCleared(onCleared);
+    summaryAggregator.on("cleared", onCleared);
 
     summaryAggregator.clear();
 
@@ -47,7 +47,7 @@ describe("summary/aggregator", () => {
 
   it("includes sessionId in tool callback payload", () => {
     const onTool = vi.fn();
-    summaryAggregator.setOnTool(onTool);
+    summaryAggregator.on("tool", onTool);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -96,7 +96,7 @@ describe("summary/aggregator", () => {
 
   it("emits root tool updates before completion filtering", () => {
     const onRootToolUpdate = vi.fn();
-    summaryAggregator.setOnRootToolUpdate(onRootToolUpdate);
+    summaryAggregator.on("rootToolUpdate", onRootToolUpdate);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -145,7 +145,7 @@ describe("summary/aggregator", () => {
 
   it("does not emit root tool updates for unrelated child sessions", () => {
     const onRootToolUpdate = vi.fn();
-    summaryAggregator.setOnRootToolUpdate(onRootToolUpdate);
+    summaryAggregator.on("rootToolUpdate", onRootToolUpdate);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -174,7 +174,7 @@ describe("summary/aggregator", () => {
 
   it("emits live subagent updates with per-session model, context, cost, and current tool", () => {
     const onSubagent = vi.fn();
-    summaryAggregator.setOnSubagent(onSubagent);
+    summaryAggregator.on("subagent", onSubagent);
     summaryAggregator.setSession("root-session");
 
     summaryAggregator.processEvent({
@@ -313,7 +313,7 @@ describe("summary/aggregator", () => {
 
   it("attaches unknown child session events to pending subagent cards before session.created", () => {
     const onSubagent = vi.fn();
-    summaryAggregator.setOnSubagent(onSubagent);
+    summaryAggregator.on("subagent", onSubagent);
     summaryAggregator.setSession("root-session");
 
     summaryAggregator.processEvent({
@@ -364,7 +364,7 @@ describe("summary/aggregator", () => {
 
   it("tracks multiple parallel subagents independently", () => {
     const onSubagent = vi.fn();
-    summaryAggregator.setOnSubagent(onSubagent);
+    summaryAggregator.on("subagent", onSubagent);
     summaryAggregator.setSession("root-session");
 
     const subtasks = [
@@ -443,7 +443,7 @@ describe("summary/aggregator", () => {
 
   it("keeps subagent cards and updates terminal status for child sessions", () => {
     const onSubagent = vi.fn();
-    summaryAggregator.setOnSubagent(onSubagent);
+    summaryAggregator.on("subagent", onSubagent);
     summaryAggregator.setSession("root-session");
 
     summaryAggregator.processEvent({
@@ -537,7 +537,7 @@ describe("summary/aggregator", () => {
 
   it("does not re-emit completed subagent cards for unchanged late child session updates", () => {
     const onSubagent = vi.fn();
-    summaryAggregator.setOnSubagent(onSubagent);
+    summaryAggregator.on("subagent", onSubagent);
     summaryAggregator.setSession("root-session");
 
     summaryAggregator.processEvent({
@@ -605,8 +605,8 @@ describe("summary/aggregator", () => {
   it("marks write tool without file attachment when payload is oversized", () => {
     const onTool = vi.fn();
     const onToolFile = vi.fn();
-    summaryAggregator.setOnTool(onTool);
-    summaryAggregator.setOnToolFile(onToolFile);
+    summaryAggregator.on("tool", onTool);
+    summaryAggregator.on("toolFile", onToolFile);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -655,7 +655,7 @@ describe("summary/aggregator", () => {
 
   it("passes reasoning sections to thinking callback when reasoning part arrives", async () => {
     const onThinking = vi.fn();
-    summaryAggregator.setOnThinking(onThinking);
+    summaryAggregator.on("thinking", onThinking);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -703,9 +703,9 @@ describe("summary/aggregator", () => {
     const onThinking = vi.fn();
     const onPartial = vi.fn();
     const onComplete = vi.fn();
-    summaryAggregator.setOnThinking(onThinking);
-    summaryAggregator.setOnPartial(onPartial);
-    summaryAggregator.setOnComplete(onComplete);
+    summaryAggregator.on("thinking", onThinking);
+    summaryAggregator.on("partial", onPartial);
+    summaryAggregator.on("complete", onComplete);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -797,7 +797,7 @@ describe("summary/aggregator", () => {
 
   it("signals thinking finished once when assistant text starts after reasoning", async () => {
     const onThinkingFinished = vi.fn();
-    summaryAggregator.setOnThinkingFinished(onThinkingFinished);
+    summaryAggregator.on("thinkingFinished", onThinkingFinished);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -862,7 +862,7 @@ describe("summary/aggregator", () => {
 
   it("does not signal thinking finished for assistant text without reasoning", async () => {
     const onThinkingFinished = vi.fn();
-    summaryAggregator.setOnThinkingFinished(onThinkingFinished);
+    summaryAggregator.on("thinkingFinished", onThinkingFinished);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -899,8 +899,8 @@ describe("summary/aggregator", () => {
     const onPartial = vi.fn();
     const onComplete = vi.fn();
 
-    summaryAggregator.setOnPartial(onPartial);
-    summaryAggregator.setOnComplete(onComplete);
+    summaryAggregator.on("partial", onPartial);
+    summaryAggregator.on("complete", onComplete);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -952,7 +952,7 @@ describe("summary/aggregator", () => {
 
   it("emits completed external user input for the current session", async () => {
     const onExternalUserInput = vi.fn();
-    summaryAggregator.setOnExternalUserInput(onExternalUserInput);
+    summaryAggregator.on("externalUserInput", onExternalUserInput);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -992,7 +992,7 @@ describe("summary/aggregator", () => {
 
   it("ignores external user input from a different session", async () => {
     const onExternalUserInput = vi.fn();
-    summaryAggregator.setOnExternalUserInput(onExternalUserInput);
+    summaryAggregator.on("externalUserInput", onExternalUserInput);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1028,7 +1028,7 @@ describe("summary/aggregator", () => {
 
   it("does not emit whitespace-only external user input", async () => {
     const onExternalUserInput = vi.fn();
-    summaryAggregator.setOnExternalUserInput(onExternalUserInput);
+    summaryAggregator.on("externalUserInput", onExternalUserInput);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1066,8 +1066,8 @@ describe("summary/aggregator", () => {
     const onPartial = vi.fn();
     const onComplete = vi.fn();
 
-    summaryAggregator.setOnPartial(onPartial);
-    summaryAggregator.setOnComplete(onComplete);
+    summaryAggregator.on("partial", onPartial);
+    summaryAggregator.on("complete", onComplete);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1133,7 +1133,7 @@ describe("summary/aggregator", () => {
 
   it("starts optimistic partial streaming after second unknown text update", () => {
     const onPartial = vi.fn();
-    summaryAggregator.setOnPartial(onPartial);
+    summaryAggregator.on("partial", onPartial);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1170,7 +1170,7 @@ describe("summary/aggregator", () => {
 
   it("does not stream unknown text when only one update arrived", () => {
     const onPartial = vi.fn();
-    summaryAggregator.setOnPartial(onPartial);
+    summaryAggregator.on("partial", onPartial);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1193,8 +1193,8 @@ describe("summary/aggregator", () => {
   it("does not emit partial when pending text is attached on completed message", () => {
     const onPartial = vi.fn();
     const onComplete = vi.fn();
-    summaryAggregator.setOnPartial(onPartial);
-    summaryAggregator.setOnComplete(onComplete);
+    summaryAggregator.on("partial", onPartial);
+    summaryAggregator.on("complete", onComplete);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1234,7 +1234,7 @@ describe("summary/aggregator", () => {
 
   it("reports root session.idle through callback", async () => {
     const onSessionIdle = vi.fn();
-    summaryAggregator.setOnSessionIdle(onSessionIdle);
+    summaryAggregator.on("sessionIdle", onSessionIdle);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1251,7 +1251,7 @@ describe("summary/aggregator", () => {
 
   it("passes assistant metadata to onComplete", () => {
     const onComplete = vi.fn();
-    summaryAggregator.setOnComplete(onComplete);
+    summaryAggregator.on("complete", onComplete);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1314,7 +1314,7 @@ describe("summary/aggregator", () => {
 
   it("streams text from message.part.delta events", () => {
     const onPartial = vi.fn();
-    summaryAggregator.setOnPartial(onPartial);
+    summaryAggregator.on("partial", onPartial);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1349,7 +1349,7 @@ describe("summary/aggregator", () => {
 
   it("streams delta events even when part type is omitted", () => {
     const onPartial = vi.fn();
-    summaryAggregator.setOnPartial(onPartial);
+    summaryAggregator.on("partial", onPartial);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1369,7 +1369,7 @@ describe("summary/aggregator", () => {
 
   it("does not stream unknown delta part after reasoning started", () => {
     const onPartial = vi.fn();
-    summaryAggregator.setOnPartial(onPartial);
+    summaryAggregator.on("partial", onPartial);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1403,7 +1403,7 @@ describe("summary/aggregator", () => {
 
   it("does not send thinking callback when no reasoning part arrives", async () => {
     const onThinking = vi.fn();
-    summaryAggregator.setOnThinking(onThinking);
+    summaryAggregator.on("thinking", onThinking);
     summaryAggregator.setSession("session-1");
 
     // Only a message.updated event without any reasoning part — should NOT trigger thinking
@@ -1440,7 +1440,7 @@ describe("summary/aggregator", () => {
 
   it("streams all reasoning parts and marks only the first thinking update", async () => {
     const onThinking = vi.fn();
-    summaryAggregator.setOnThinking(onThinking);
+    summaryAggregator.on("thinking", onThinking);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1498,7 +1498,7 @@ describe("summary/aggregator", () => {
 
   it("reports session.error message through callback", async () => {
     const onSessionError = vi.fn();
-    summaryAggregator.setOnSessionError(onSessionError);
+    summaryAggregator.on("sessionError", onSessionError);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1521,7 +1521,7 @@ describe("summary/aggregator", () => {
 
   it("reports session.status retry through callback", async () => {
     const onSessionRetry = vi.fn();
-    summaryAggregator.setOnSessionRetry(onSessionRetry);
+    summaryAggregator.on("sessionRetry", onSessionRetry);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1549,7 +1549,7 @@ describe("summary/aggregator", () => {
 
   it("sends apply_patch payload as tool file", () => {
     const onToolFile = vi.fn();
-    summaryAggregator.setOnToolFile(onToolFile);
+    summaryAggregator.on("toolFile", onToolFile);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1621,7 +1621,7 @@ describe("summary/aggregator", () => {
 
   it("sends apply_patch file using title and patchText fallback", () => {
     const onToolFile = vi.fn();
-    summaryAggregator.setOnToolFile(onToolFile);
+    summaryAggregator.on("toolFile", onToolFile);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1681,8 +1681,8 @@ describe("summary/aggregator", () => {
 
   it("fires onTokens with isCompleted=true when message has completed timestamp", () => {
     const onTokens = vi.fn();
-    summaryAggregator.setOnTokens(onTokens);
-    summaryAggregator.setOnComplete(() => {});
+    summaryAggregator.on("tokens", onTokens);
+    summaryAggregator.on("complete", () => {});
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1734,7 +1734,7 @@ describe("summary/aggregator", () => {
 
   it("fires onTokens with isCompleted=false for non-completed message with tokens", () => {
     const onTokens = vi.fn();
-    summaryAggregator.setOnTokens(onTokens);
+    summaryAggregator.on("tokens", onTokens);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1759,7 +1759,7 @@ describe("summary/aggregator", () => {
 
   it("fires onTokens for non-completed message with non-zero tokens (intermediate update)", () => {
     const onTokens = vi.fn();
-    summaryAggregator.setOnTokens(onTokens);
+    summaryAggregator.on("tokens", onTokens);
     summaryAggregator.setSession("session-1");
 
     // First message with zero tokens (new message starting)
@@ -1808,7 +1808,7 @@ describe("summary/aggregator", () => {
 
   it("does not fire onTokens when message.updated has no tokens field", () => {
     const onTokens = vi.fn();
-    summaryAggregator.setOnTokens(onTokens);
+    summaryAggregator.on("tokens", onTokens);
     summaryAggregator.setSession("session-1");
 
     summaryAggregator.processEvent({
@@ -1828,7 +1828,7 @@ describe("summary/aggregator", () => {
 
   it("forwards permission.asked events from tracked subagent (child) sessions", async () => {
     const onPermission = vi.fn();
-    summaryAggregator.setOnPermission(onPermission);
+    summaryAggregator.on("permission", onPermission);
     summaryAggregator.setSession("root-session");
 
     // Register a tracked child session via the task tool flow.
@@ -1891,7 +1891,7 @@ describe("summary/aggregator", () => {
 
   it("ignores permission.asked events from unrelated sessions", async () => {
     const onPermission = vi.fn();
-    summaryAggregator.setOnPermission(onPermission);
+    summaryAggregator.on("permission", onPermission);
     summaryAggregator.setSession("root-session");
 
     summaryAggregator.processEvent({

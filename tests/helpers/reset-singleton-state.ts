@@ -1,22 +1,3 @@
-interface SummaryAggregatorPrivateState {
-  onCompleteCallback: null;
-  onPartialCallback: null;
-  onToolCallback: null;
-  onToolFileCallback: null;
-  onQuestionCallback: null;
-  onQuestionErrorCallback: null;
-  onThinkingCallback: null;
-  onTokensCallback: null;
-  onSessionCompactedCallback: null;
-  onSessionErrorCallback: null;
-  onPermissionCallback: null;
-  onSessionDiffCallback: null;
-  onFileChangeCallback: null;
-  bot: null;
-  chatId: null;
-  typingIndicatorEnabled: boolean;
-}
-
 interface KeyboardManagerPrivateState {
   state: null;
   api: null;
@@ -79,26 +60,19 @@ export async function resetSingletonState(): Promise<void> {
   renameManager.clear();
   interactionManager.clear("test_reset");
   summaryAggregator.clear();
+  // The aggregate is a TypedEventEmitter; clearing its state does not drop
+  // listeners. Stale listeners registered by a previous test (with a null bot
+  // context) would otherwise fire on the next test's "complete" event and
+  // clear the assistant run out from under it. Drop all listeners here.
+  summaryAggregator.removeAllListeners();
+  // Many aggregator emissions go through setImmediate (e.g. "thinking").
+  // Macrotask callbacks scheduled by the previous test fire after this
+  // promise resolves, landing on listeners registered by the next test. Flush
+  // the macrotask queue before handing off so no stale emit leaks across the
+  // test boundary.
+  await new Promise<void>((resolve) => setImmediate(resolve));
   __resetMessageMergerForTests();
   ipRotationManager.__resetForTests();
-
-  const aggregator = summaryAggregator as unknown as SummaryAggregatorPrivateState;
-  aggregator.onCompleteCallback = null;
-  aggregator.onPartialCallback = null;
-  aggregator.onToolCallback = null;
-  aggregator.onToolFileCallback = null;
-  aggregator.onQuestionCallback = null;
-  aggregator.onQuestionErrorCallback = null;
-  aggregator.onThinkingCallback = null;
-  aggregator.onTokensCallback = null;
-  aggregator.onSessionCompactedCallback = null;
-  aggregator.onSessionErrorCallback = null;
-  aggregator.onPermissionCallback = null;
-  aggregator.onSessionDiffCallback = null;
-  aggregator.onFileChangeCallback = null;
-  aggregator.bot = null;
-  aggregator.chatId = null;
-  aggregator.typingIndicatorEnabled = true;
 
   const keyboard = keyboardManager as unknown as KeyboardManagerPrivateState;
   keyboard.state = null;
