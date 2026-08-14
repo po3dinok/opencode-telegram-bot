@@ -4,6 +4,7 @@ import { t } from "../../../src/i18n/index.js";
 
 const mocked = vi.hoisted(() => ({
   readdirMock: vi.fn(),
+  realpathMock: vi.fn(),
   statMock: vi.fn(),
   isForegroundBusyMock: vi.fn(),
   replyBusyBlockedMock: vi.fn(),
@@ -22,6 +23,10 @@ vi.mock("node:fs", () => ({
     readdir: mocked.readdirMock,
     stat: mocked.statMock,
   },
+}));
+
+vi.mock("node:fs/promises", () => ({
+  realpath: mocked.realpathMock,
 }));
 
 vi.mock("../../../src/app/services/run-control-service.js", () => ({
@@ -103,6 +108,7 @@ describe("bot/commands/ls", () => {
       { name: "docs", isDirectory: () => true },
       { name: "README.md", isDirectory: () => false },
     ]);
+    mocked.realpathMock.mockReset().mockImplementation((filePath: string) => Promise.resolve(filePath));
     mocked.statMock.mockReset().mockResolvedValue({
       isFile: () => true,
       size: 1234,

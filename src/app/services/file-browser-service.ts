@@ -5,6 +5,9 @@ import path from "node:path";
 import { t } from "../../i18n/index.js";
 import { getCurrentProject } from "../stores/settings-store.js";
 import { logger } from "../../utils/logger.js";
+import { resolveProjectPath } from "./project-path-access-service.js";
+
+export { resolveProjectPath } from "./project-path-access-service.js";
 
 export interface DirectoryEntry {
   name: string;
@@ -283,7 +286,12 @@ function isSamePath(leftPath: string, rightPath: string): boolean {
 export function isPathWithinDirectory(targetPath: string, directoryPath: string): boolean {
   const pathApi = getPathApi(directoryPath);
   const relativePath = pathApi.relative(directoryPath, targetPath);
-  return relativePath === "" || (!relativePath.startsWith("..") && !pathApi.isAbsolute(relativePath));
+  return (
+    relativePath === "" ||
+    (relativePath !== ".." &&
+      !relativePath.startsWith(`..${pathApi.sep}`) &&
+      !pathApi.isAbsolute(relativePath))
+  );
 }
 
 export function getProjectRoot(): string | null {
@@ -305,17 +313,39 @@ export async function scanLsDirectory(
   page: number = 0,
 ): Promise<LsDirectoryScanResult | { error: string }> {
   try {
-    if (!isWithinProjectRoot(dirPath)) {
+    const canonicalDirPath = await resolveProjectPath(dirPath);
+    if (canonicalDirPath === null) {
       return { error: t("ls.access_denied") };
     }
 
-    const dirEntries = await fs.readdir(dirPath, { withFileTypes: true });
-    const entries: LsEntry[] = dirEntries
-      .map((entry): LsEntry => ({
-        name: entry.name,
-        fullPath: joinPath(dirPath, entry.name),
-        type: entry.isDirectory() ? "directory" : "file",
-      }))
+    const dirEntries = await fs.readdir(canonicalDirPath, { withFileTypes: true });
+    const entries = (
+      await Promise.all(
+        dirEntries.map(async (entry): Promise<LsEntry | null> => {
+          const entryPath = joinPath(canonicalDirPath, entry.name);
+          try {
+            const canonicalEntryPath = await resolveProjectPath(entryPath);
+            if (canonicalEntryPath === null) {
+              return null;
+            }
+
+            const type =
+              (entry.isSymbolicLink?.() ?? false)
+                ? (await fs.stat(canonicalEntryPath)).isDirectory()
+                  ? "directory"
+                  : "file"
+                : entry.isDirectory()
+                  ? "directory"
+                  : "file";
+
+            return { name: entry.name, fullPath: canonicalEntryPath, type };
+          } catch {
+            return null;
+          }
+        }),
+      )
+    )
+      .filter((entry): entry is LsEntry => entry !== null)
       .sort((left, right) => {
         if (left.type !== right.type) {
           return left.type === "directory" ? -1 : 1;
@@ -331,9 +361,9 @@ export async function scanLsDirectory(
     return {
       entries: entries.slice(startIndex, startIndex + MAX_ENTRIES_PER_PAGE),
       totalCount: entries.length,
-      currentPath: dirPath,
-      displayPath: pathToDisplayPath(dirPath),
-      hasParent: dirPath !== getRootPath(dirPath),
+      currentPath: canonicalDirPath,
+      displayPath: pathToDisplayPath(canonicalDirPath),
+      hasParent: canonicalDirPath !== getRootPath(canonicalDirPath),
       page: safePage,
     };
   } catch (error) {
@@ -345,18 +375,19 @@ export async function scanLsDirectory(
 
 export async function getFileDetails(filePath: string): Promise<FileDetails | { error: string }> {
   try {
-    if (!isWithinProjectRoot(filePath)) {
+    const canonicalFilePath = await resolveProjectPath(filePath);
+    if (canonicalFilePath === null) {
       return { error: t("ls.access_denied") };
     }
 
-    const stat = await fs.stat(filePath);
+    const stat = await fs.stat(canonicalFilePath);
     if (!stat.isFile()) {
       return { error: t("commands.download.not_file") };
     }
 
     return {
-      name: getBaseName(filePath),
-      fullPath: filePath,
+      name: getBaseName(canonicalFilePath),
+      fullPath: canonicalFilePath,
       size: stat.size,
       modified: stat.mtime,
     };
