@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setRuntimeMode } from "../../src/runtime/mode.js";
-import { getRuntimePaths } from "../../src/runtime/paths.js";
+import { getInstanceLockFilePath, getRuntimePaths } from "../../src/runtime/paths.js";
 
 function setPlatform(platform: NodeJS.Platform): () => void {
   const originalPlatform = process.platform;
@@ -61,6 +61,31 @@ describe("runtime/paths", () => {
         path.join("C:\\Users\\test\\AppData\\Roaming", "opencode-telegram-bot"),
       );
       expect(runtimePaths.logsDirPath).toBe(path.join(runtimePaths.appHome, "logs"));
+    } finally {
+      restorePlatform();
+    }
+  });
+
+  it("uses one shared instance lock path in sources and installed modes", () => {
+    const restorePlatform = setPlatform("win32");
+    vi.stubEnv("APPDATA", "C:\\Users\\test\\AppData\\Roaming");
+
+    try {
+      setRuntimeMode("sources");
+      const sourcesLockPath = getInstanceLockFilePath();
+      vi.stubEnv("OPENCODE_TELEGRAM_HOME", path.join(process.cwd(), ".tmp", "isolated-home"));
+      setRuntimeMode("installed");
+      const installedLockPath = getInstanceLockFilePath();
+
+      expect(sourcesLockPath).toBe(installedLockPath);
+      expect(sourcesLockPath).toBe(
+        path.join(
+          "C:\\Users\\test\\AppData\\Roaming",
+          "opencode-telegram-bot",
+          "run",
+          "bot-instance.lock",
+        ),
+      );
     } finally {
       restorePlatform();
     }

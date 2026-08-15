@@ -53,3 +53,12 @@ export function getRuntimePaths(): RuntimePaths {
     runDirPath: path.join(appHome, "run"),
   };
 }
+
+/**
+ * One user-level lock path shared by source and installed runtime modes.
+ * Runtime data may stay mode-specific, but polling ownership must not depend
+ * on the launcher's working directory.
+ */
+export function getInstanceLockFilePath(): string {
+  return path.join(getInstalledAppHome(), "run", "bot-instance.lock");
+}
