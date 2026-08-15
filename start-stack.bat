@@ -10,7 +10,9 @@ set "HTTPS_PROXY=http://127.0.0.1:8888"
 set "NO_PROXY=127.0.0.1,localhost"
 
 set "LOG=%~dp0start-opencode.log"
-set "LOCK_FILE=%~dp0.bot-instance.lock"
+set "APP_HOME=%APPDATA%\opencode-telegram-bot"
+set "LOCK_FILE=%APP_HOME%\run\bot-instance.lock"
+set "LEGACY_LOCK_FILE=%~dp0.bot-instance.lock"
 
 echo [%date% %time%] === OpenCode Stack Start === > "%LOG%"
 
@@ -28,7 +30,7 @@ echo.
 :: NOTE: guard logic lives in bot-guard.ps1. The old inline PowerShell in
 :: `for /f in ('...')` broke cmd.exe parsing (nested parens/pipes).
 set "BOT_ALIVE_PID="
-for /f "delims=" %%p in ('powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bot-guard.ps1" -LockFile "%LOCK_FILE%"') do set "BOT_ALIVE_PID=%%p"
+for /f "delims=" %%p in ('powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bot-guard.ps1" -LockFile "%LOCK_FILE%" -LegacyLockFile "%LEGACY_LOCK_FILE%"') do set "BOT_ALIVE_PID=%%p"
 if defined BOT_ALIVE_PID (
     echo [GUARD] Bot already running PID !BOT_ALIVE_PID!. Skipping stack start.
     echo [%date% %time%] BOT GUARD: already running PID !BOT_ALIVE_PID!, stack skipped >> "%LOG%"
@@ -38,8 +40,8 @@ echo       No live bot instance found. Continuing.
 
 :: === CLEAN STALE ===
 echo [1/4] Cleaning stale PID file...
-:: NOTE: do NOT delete .bot-instance.lock here — the bot itself cleans stale
-:: locks (dead PID) and uses a live lock to refuse duplicate instances.
+:: NOTE: do NOT delete either instance lock here — the bot owns the canonical
+:: shared lock and cleans stale locks after validating the owner PID.
 :: Deleting it unconditionally lets a second instance start and causes
 :: Telegram 409 Conflict (duplicate getUpdates).
 del /f /q "%~dp0bot.pid" >nul 2>&1

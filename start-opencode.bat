@@ -5,7 +5,7 @@ setlocal enabledelayedexpansion
 
 :: Working directory
 set "PROJECT_DIR=C:\Users\Student\Desktop\opencode-telegram-bot"
-set "OC_PORT=4097"
+set "OC_PORT=4098"
 set "LOG=%PROJECT_DIR%\start-opencode.log"
 
 echo [%date% %time%] === START === > "%LOG%"
@@ -73,14 +73,8 @@ if errorlevel 1 (
     echo Server is healthy on port %OC_PORT%.
 )
 
-:: === NSSM service ===
-sc query OpenCodeBot >nul 2>&1
-if errorlevel 1 (
-    echo Bot service not installed. Run start-service.bat first.
-) else (
-    echo Bot service OpenCodeBot exists.
-    echo Start with: net start OpenCodeBot
-)
+:: === Telegram bot launcher ===
+echo Telegram bot startup is consolidated in start-stack.bat.
 
 echo.
 echo ========================================
@@ -89,7 +83,7 @@ echo ========================================
 echo.
 echo   Server: http://127.0.0.1:%OC_PORT%
 echo   Bot:    @dgejfeshvjebuh_bot
-echo   NSSM:   net start/stop OpenCodeBot
+echo   Bot:    use start-stack.bat
 echo.
 
 :end
