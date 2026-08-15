@@ -4,6 +4,18 @@
 
 ---
 
+### 2026-08-15 — [process] Неатомарный CWD-lock и независимые launchers создавали второй Telegram poller
+
+- **Pattern-Key:** `process.telegram-duplicate-launch-split-lock-domain`
+- **Recurrence-Count:** 2+
+- **Status:** resolved and live-verified
+- **Ошибка:** Startup, watchdog, ручные и compatibility launchers могли одновременно запустить два процесса; Telegram отвечал `409 Conflict`.
+- **Причина:** lock зависел от CWD/runtime home, использовал check-then-write и мог освобождаться до завершения polling. PM2/NSSM-совместимые скрипты сохраняли обходные пути; retry 409 маскировал incident.
+- **Решение:** один APPDATA lock domain; atomic directory `mkdir`; UUID owner release; rename/revalidate stale reclaim; миграция старых file-lock; lease удерживается весь runtime; все Windows launchers сходятся в `start-stack.bat`; 409 завершает duplicate с code 7 без polling retry.
+- **Урок:** single-instance защита должна быть атомарной, общей для всех entrypoints и жить не меньше защищаемого polling lifecycle. Launcher guard — оптимизация, in-process lock — обязательная последняя защита. Batch/cmd после редактирования нормализовать в CRLF.
+- **Проверка:** cutover 22784 → 24424; canonical path стал directory-lock с одним UUID owner; duplicate probe exit 7; owner сохранился; poller count = 1.
+- **Контекст:** `src/utils/bot-instance-lock*.ts`, `src/app/bootstrap/start-bot-app.ts`, `src/runtime/paths.ts`, Windows launchers.
+
 ### 2026-07-27 — [design] Избыточная навигация по сабагентам
 
 - **Pattern-Key:** `design.subagent-nav-overengineering`
@@ -99,7 +111,7 @@
      taskkill /f /im node.exe 2>nul
      ```
   3. Использовать только локальную версию бота
-- **Урок:** При наличии глобальной npm-установки всегда проверять, не осталось ли висячих процессов. `start-opencode.bat` должен гарантированно убивать все старые node-процессы перед запуском.
+- **Урок (superseded 2026-08-15):** проверять конкретный owner PID через общий atomic lock. Никогда не убивать все `node.exe`; текущий `start-stack.bat` оставляет живого владельца нетронутым.
 - **Контекст:** `start-opencode.bat`
 - **Связано:** [[opencode-telegram-bot/Facts/bat-start-sequence]]
 
@@ -143,7 +155,7 @@
 - **Ошибка:** При повторном запуске `start-opencode.bat` (без полной остановки предыдущей сессии) происходил разъезд портов: бот оставался на 4096, а OpenCode сервер стартовал на 4097. Несколько батников накладывались друг на друга.
 - **Причина:** Batch запускал `npm run build && npm start` — если сборка работала долго (TypeScript компиляция), то старый бот не был убит до старта нового. Возникала ситуация, когда старый бот (на 4096) продолжал висеть, а новый сервер (на 4097) запускался без бота.
 - **Решение:** Убедиться, что `start-opencode.bat` убивает все старые node-процессы до запуска новых. Удалить глобального npm-бота, чтобы исключить дублирование процессов.
-- **Урок:** Batch должен гарантированно убивать все старые процессы перед запуском новых. `taskkill /f /im node.exe` — overkill, но безопаснее чем оставлять висячие процессы.
+- **Урок (superseded 2026-08-15):** массовый `taskkill /f /im node.exe` небезопасен. Текущий launcher использует guard + in-process atomic lock и завершает только явно выбранный owner PID при контролируемом restart.
 - **Контекст:** `start-opencode.bat`
 
 ### 2026-07-17 — [build] date_time entity type отсутствует в ENTITY_TYPE_PRIORITY
