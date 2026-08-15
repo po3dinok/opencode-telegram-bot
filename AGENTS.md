@@ -183,6 +183,7 @@ For multi-step tasks, state a brief plan:
 - Keep in mind the runtime environment is Windows.
 - Avoid fragile one-liners that can break in PowerShell.
 - Use absolute paths when working with file tools (`read`, `write`, `edit`).
+- Start the Telegram bot only through the single guarded stack entrypoint. Every launcher and supervisor must share an atomic instance lock; never add an independent auto-start path or remove a live lock unconditionally. A Telegram `409 Conflict` is a duplicate-instance incident, not a retryable API outage.
 
 ### Learn — обучение агента
 
