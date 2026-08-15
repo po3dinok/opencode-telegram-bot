@@ -1,44 +1,19 @@
-# start-opencode.bat — Процесс запуска
+# start-stack.bat — текущая последовательность запуска Windows
 
-## Назначение
+`start-stack.bat` — единственная точка запуска локального Windows-стека.
 
-Батник для полного старта стека: OpenCode сервер + Telegram бот.
+## Последовательность
 
-## Порядок действий
+1. `bot-guard.ps1` читает canonical/legacy lock и проверяет живого owner PID.
+2. Если бот уже жив, launcher завершает работу успешно и не создаёт второй poller.
+3. При отсутствии живого бота запускается/проверяется OpenCode server с нужным proxy environment.
+4. Бот запускается из локального `dist/index.js`; сам процесс дополнительно захватывает atomic directory-lock.
 
-1. **Kill старых процессов:**
-   ```
-   taskkill /f /fi "WINDOWTITLE eq opencode-telegram-bot*" 2>nul
-   taskkill /f /fi "WINDOWTITLE eq opencode*" 2>nul
-   taskkill /f /im node.exe 2>nul
-   taskkill /f /im opencode* 2>nul
-   ```
-   ⚠️ `taskkill /f /im node.exe` убивает ВСЕ node процессы — это overkill, но гарантирует чистоту.
+## Запрещённые старые паттерны
 
-2. **Сборка:**
-   ```
-   cd /d "C:\Users\Student\Desktop\opencode-telegram-bot"
-   npm run build
-   ```
+- Не использовать `taskkill /f /im node.exe`.
+- Не удалять instance lock без проверки владельца.
+- Не запускать `node dist/index.js`, `npm start`, PM2 или NSSM параллельно как отдельный supervisor path.
+- Windows batch/cmd launchers хранить с CRLF: LF-only файлы повреждают разбор `cmd.exe`.
 
-3. **Запуск OpenCode сервера:**
-   ```
-   start "opencode-server" cmd /c "opencode"
-   ```
-
-4. **Запуск бота:**
-   ```
-   start "opencode-telegram-bot" cmd /c "npm start"
-   ```
-
-## Проблемы
-
-- Сборка (`npm run build`) может идти долго (TypeScript компиляция)
-- Если старые процессы не убиты до конца, порты разъезжаются (4096 vs 4097)
-- При повторном запуске без убийства — множество батников наслаиваются
-
-## После правок в сессии 2026-07-17
-
-- Батник убивает глобального npm-бота тоже
-- Удалён `@grinev/opencode-telegram-bot` глобально
-- Используется только локальная версия
+Startup VBS, watchdog, `scripts/start-bot.bat`, PM2/NSSM compatibility wrappers и restart flow сходятся обратно в `start-stack.bat`.

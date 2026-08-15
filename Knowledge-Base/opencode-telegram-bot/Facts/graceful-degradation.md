@@ -15,11 +15,11 @@
 ## Механизм
 
 ```
-start-opencode.bat
-  ├── kill старых процессов
-  ├── npm run build
-  ├── pm2 start ecosystem.config.cjs (бот + сервер)
-  └── бот стартует → ready=false → ждёт health → notifyReady() → SSE подписка
+start-stack.bat
+  ├── bot-guard.ps1: не запускает второй живой экземпляр
+  ├── запускает/проверяет OpenCode server
+  └── запускает локальный dist/index.js
+        └── atomic instance lock → ready=false → health → notifyReady() → SSE
 ```
 
 ## Где находится
@@ -27,7 +27,7 @@ start-opencode.bat
 - `src/opencode/auto-restart.ts` — `OpencodeAutoRestartService` с периодическим health check
 - `src/opencode/ready-lifecycle.ts` — `OpencodeReadyLifecycle` с флагом ready
 - `src/bot/handlers/prompt.ts:154` — проверка `opencodeReadyLifecycle.isReady()` перед промптом
-- `start-opencode.bat` — убран блокирующий health check
+- `start-stack.bat` — текущая единая точка запуска Windows-стека
 
 ## Связанные ошибки
 
