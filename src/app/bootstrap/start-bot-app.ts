@@ -16,13 +16,13 @@ import { reconcileStoredModelSelection } from "../services/model-selection-servi
 import { getRuntimeMode } from "../../runtime/mode.js";
 import { getRuntimePaths } from "../../runtime/paths.js";
 import { clearServiceStateFile } from "../../runtime/service/manager.js";
-import { getServiceStateFilePathFromEnv, isServiceChildProcess } from "../../runtime/service/env.js";
-import { getLogFilePath, initializeLogger, logger } from "../../utils/logger.js";
 import {
-  acquireInstanceLock,
-  isTelegramConflictError,
-  removeInstanceLock,
-} from "../../utils/bot-instance-lock.js";
+  getServiceStateFilePathFromEnv,
+  isServiceChildProcess,
+} from "../../runtime/service/env.js";
+import { getLogFilePath, initializeLogger, logger } from "../../utils/logger.js";
+import { acquireInstanceLock } from "../../utils/bot-instance-lock.js";
+import { isTelegramConflictError } from "../../utils/telegram-conflict-error.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import {
   loadHeartbeatSchedule,
@@ -30,6 +30,7 @@ import {
 } from "../services/heartbeat-loader-service.js";
 
 const SHUTDOWN_TIMEOUT_MS = 5000;
+const EXIT_DUPLICATE = 7;
 
 async function getBotVersion(): Promise<string> {
   try {
@@ -60,20 +61,26 @@ export async function startBotApp(): Promise<void> {
   logger.info(`Allowed User ID: ${config.telegram.allowedUserId}`);
   logger.debug(`[Runtime] Application start mode: ${mode}`);
 
-  // ── Instance lock: prevent duplicate instances with the same token ──
+  // ── Instance lock: prevent duplicate application instances ──
   // Atomic acquire closes the TOCTOU race (detect-then-write) between two
   // simultaneous starts (VBS Startup + WatchdogSupervisor) that caused
   // Telegram 409 Conflict after reboots.
-  const EXIT_DUPLICATE = 7;
-  const lockResult = await acquireInstanceLock(config.telegram.token).catch((err) => {
-    logger.warn("[App] Could not acquire instance lock, continuing anyway", err);
-    return "acquired" as const; // fail-open: never block startup on lock IO errors
-  });
-  if (lockResult === "duplicate") {
+  const instanceLock = await acquireInstanceLock();
+  if (instanceLock.status === "duplicate") {
     process.exit(EXIT_DUPLICATE);
     return;
   }
 
+  try {
+    await runBotRuntime(version);
+  } finally {
+    await instanceLock.release().catch((error) => {
+      logger.warn("[App] Failed to release instance lock", error);
+    });
+  }
+}
+
+async function runBotRuntime(version: string): Promise<void> {
   await loadSettings();
   await reconcileStoredModelSelection();
   registerOpenCodeReadyRefreshHandler();
@@ -155,7 +162,6 @@ export async function startBotApp(): Promise<void> {
     void clearManagedServiceState().catch((error) => {
       logger.warn("[App] Failed to clear managed service state", error);
     });
-    void removeInstanceLock();
   };
 
   const handleSigint = (): void => shutdown("SIGINT");
@@ -196,12 +202,8 @@ export async function startBotApp(): Promise<void> {
         "[App] Telegram 409 Conflict: another instance is already polling with this bot token. Exiting due to duplicate instance.",
         error,
       );
-      // Ensure the lock is cleaned up before exit so the watchdog/surviving
-      // instance is not confused by a stale lock file.
-      await removeInstanceLock().catch((e) => {
-        logger.warn("[App] Failed to remove instance lock", e);
-      });
-      process.exit(EXIT_DUPLICATE);
+      process.exitCode = EXIT_DUPLICATE;
+      return;
     }
     throw error; // non-conflict or after cleanup → outer handler
   } finally {
@@ -217,9 +219,6 @@ export async function startBotApp(): Promise<void> {
     scheduledTaskRuntime.shutdown();
     await clearManagedServiceState().catch((error) => {
       logger.warn("[App] Failed to clear managed service state", error);
-    });
-    await removeInstanceLock().catch((error) => {
-      logger.warn("[App] Failed to remove instance lock", error);
     });
   }
 }

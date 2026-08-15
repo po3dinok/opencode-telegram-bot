@@ -20,6 +20,8 @@ const mocked = vi.hoisted(() => ({
   loggerErrorMock: vi.fn(),
   initializeLoggerMock: vi.fn(),
   getLogFilePathMock: vi.fn(),
+  acquireInstanceLockMock: vi.fn(),
+  releaseInstanceLockMock: vi.fn(),
   config: {
     opencode: {
       apiUrl: "http://localhost:4096",
@@ -94,6 +96,14 @@ vi.mock("../../src/utils/logger.js", () => ({
   },
 }));
 
+vi.mock("../../src/utils/bot-instance-lock.js", () => ({
+  acquireInstanceLock: mocked.acquireInstanceLockMock,
+}));
+
+vi.mock("../../src/utils/telegram-conflict-error.js", () => ({
+  isTelegramConflictError: () => false,
+}));
+
 import { startBotApp } from "../../src/app/bootstrap/start-bot-app.js";
 
 function createBot() {
@@ -137,6 +147,8 @@ describe("app/start-bot-app", () => {
     mocked.loggerErrorMock.mockReset();
     mocked.initializeLoggerMock.mockReset();
     mocked.getLogFilePathMock.mockReset();
+    mocked.acquireInstanceLockMock.mockReset();
+    mocked.releaseInstanceLockMock.mockReset();
 
     mocked.createBotMock.mockReturnValue(createBot());
     mocked.autoRestartStartMock.mockResolvedValue(false);
@@ -147,6 +159,11 @@ describe("app/start-bot-app", () => {
     mocked.isServiceChildProcessMock.mockReturnValue(false);
     mocked.initializeLoggerMock.mockResolvedValue(undefined);
     mocked.getLogFilePathMock.mockReturnValue(null);
+    mocked.acquireInstanceLockMock.mockResolvedValue({
+      status: "acquired",
+      release: mocked.releaseInstanceLockMock,
+    });
+    mocked.releaseInstanceLockMock.mockResolvedValue(undefined);
   });
 
   it("registers ready refresh and performs startup health notification", async () => {
@@ -184,5 +201,58 @@ describe("app/start-bot-app", () => {
     resolveAutoRestart(false);
     await flushBackgroundTasks();
     expect(mocked.notifyOpencodeReadyIfHealthyMock).toHaveBeenCalledWith("startup");
+  });
+
+  it("does not create the bot when another instance owns the lock", async () => {
+    const exitError = new Error("process exited");
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
+      throw exitError;
+    });
+    mocked.acquireInstanceLockMock.mockResolvedValue({ status: "duplicate", ownerPid: 42 });
+
+    await expect(startBotApp()).rejects.toBe(exitError);
+
+    expect(exitSpy).toHaveBeenCalledWith(7);
+    expect(mocked.createBotMock).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the instance lock cannot be acquired", async () => {
+    const lockError = new Error("lock directory is unavailable");
+    mocked.acquireInstanceLockMock.mockRejectedValue(lockError);
+
+    await expect(startBotApp()).rejects.toBe(lockError);
+
+    expect(mocked.createBotMock).not.toHaveBeenCalled();
+  });
+
+  it("releases the acquired lock when initialization fails before polling", async () => {
+    const initializationError = new Error("settings failed");
+    mocked.loadSettingsMock.mockRejectedValue(initializationError);
+
+    await expect(startBotApp()).rejects.toBe(initializationError);
+
+    expect(mocked.releaseInstanceLockMock).toHaveBeenCalledTimes(1);
+    expect(mocked.createBotMock).not.toHaveBeenCalled();
+  });
+
+  it("holds the lock until the polling promise settles", async () => {
+    let resolvePolling: () => void = () => undefined;
+    const bot = createBot();
+    bot.start.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePolling = resolve;
+        }),
+    );
+    mocked.createBotMock.mockReturnValue(bot);
+
+    const startPromise = startBotApp();
+    await vi.waitFor(() => expect(bot.start).toHaveBeenCalledTimes(1));
+
+    expect(mocked.releaseInstanceLockMock).not.toHaveBeenCalled();
+
+    resolvePolling();
+    await startPromise;
+    expect(mocked.releaseInstanceLockMock).toHaveBeenCalledTimes(1);
   });
 });
