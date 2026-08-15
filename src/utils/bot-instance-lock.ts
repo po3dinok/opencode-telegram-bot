@@ -1,54 +1,44 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { logger } from "../utils/logger.js";
+import { getInstanceLockFilePath } from "../runtime/paths.js";
+import { checkFileLockOwner, checkPreviousCanonicalFile } from "./bot-instance-lock-migration.js";
+import {
+  inspectLockDirectory,
+  readMetadataFile,
+  releaseOwnerDirectory,
+  writeOwnerMetadata,
+  type InstanceLockMetadata,
+  type LockDirectorySnapshot,
+} from "./bot-instance-lock-storage.js";
+import { logger } from "./logger.js";
 
-interface InstanceLock {
-  pid: number;
-  tokenHash: string;
-  startedAt: string;
-  hostname: string;
+export interface InstanceLockOptions {
+  lockDirectoryPath?: string;
+  legacyLockFilePath?: string | null;
+  malformedLockGraceMs?: number;
+  isPidAlive?: (pid: number) => boolean;
 }
 
-/**
- * Quick non-crypto hash of the bot token — enough to detect same-token
- * duplicates without storing the actual token on disk.
- */
-function hashToken(token: string): string {
-  let hash = 0;
-  for (let i = 0; i < token.length; i++) {
-    hash = ((hash << 5) - hash + token.charCodeAt(i)) | 0;
-  }
-  return hash.toString(36);
-}
+export type AcquireLockResult =
+  | { status: "acquired"; ownerId: string; release: () => Promise<void> }
+  | { status: "duplicate"; ownerPid?: number };
 
-function lockFilePath(): string {
+const DEFAULT_MALFORMED_LOCK_GRACE_MS = 30_000;
+const MAX_ACQUIRE_ATTEMPTS = 4;
+const WRITER_GRACE_MS = 150;
+
+function defaultLegacyLockFilePath(): string {
   return path.join(process.cwd(), ".bot-instance.lock");
 }
 
-async function readLock(): Promise<InstanceLock | null> {
-  try {
-    const raw = await fs.readFile(lockFilePath(), "utf-8");
-    return JSON.parse(raw) as InstanceLock;
-  } catch {
-    return null;
-  }
-}
-
-async function removeLock(): Promise<void> {
-  try {
-    await fs.unlink(lockFilePath());
-  } catch {
-    // race on exit — ignore
-  }
-}
-
-function isPidAlive(pid: number): boolean {
+function defaultIsPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }
 
@@ -56,109 +46,166 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export type AcquireLockResult = "acquired" | "duplicate" | "conflict";
+async function unlinkIgnoringMissing(filePath: string): Promise<void> {
+  try {
+    await fs.unlink(filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
 
-/**
- * Atomically acquire the instance lock.
- *
- * Uses `fs.open(path, "wx")` (exclusive create) so that only ONE process can
- * win the lock. This closes the TOCTOU race of the old detect-then-write pair:
- * two processes starting simultaneously (VBS Startup + WatchdogSupervisor)
- * could both read "no lock" before either wrote, then both start polling and
- * one hits Telegram 409 Conflict.
- *
- * Returns:
- * - "acquired"  — this process owns the lock and may start polling.
- * - "duplicate" — a live process with the same bot token holds the lock;
- *                 the caller must exit.
- * - "conflict"  — a live process with a DIFFERENT token holds the lock;
- *                 caller decides (warned loudly).
- */
-export async function acquireInstanceLock(token: string): Promise<AcquireLockResult> {
-  const lock: InstanceLock = {
+async function removeDirectoryIfEmpty(directoryPath: string): Promise<void> {
+  try {
+    await fs.rmdir(directoryPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
+  }
+}
+
+async function reclaimOwnedDirectory(
+  lockDirectoryPath: string,
+  snapshot: Extract<LockDirectorySnapshot, { kind: "owned" }>,
+  isPidAlive: (pid: number) => boolean,
+): Promise<"retry" | Extract<AcquireLockResult, { status: "duplicate" }>> {
+  if (isPidAlive(snapshot.metadata.pid)) {
+    return { status: "duplicate", ownerPid: snapshot.metadata.pid };
+  }
+
+  const reclaimPath = path.join(
+    lockDirectoryPath,
+    `.reclaim-${snapshot.metadata.ownerId}-${randomUUID()}.json`,
+  );
+  try {
+    await fs.rename(snapshot.entryPath, reclaimPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "retry";
+    throw error;
+  }
+
+  const claimedMetadata = await readMetadataFile(reclaimPath);
+  if (claimedMetadata && isPidAlive(claimedMetadata.pid)) {
+    await fs.rename(reclaimPath, snapshot.entryPath).catch(() => undefined);
+    return { status: "duplicate", ownerPid: claimedMetadata.pid };
+  }
+
+  await unlinkIgnoringMissing(reclaimPath);
+  await removeDirectoryIfEmpty(lockDirectoryPath);
+  logger.warn(`[InstanceLock] Reclaimed stale lock from dead PID ${snapshot.metadata.pid}`);
+  return "retry";
+}
+
+async function reclaimMalformedDirectory(
+  lockDirectoryPath: string,
+  snapshot: Extract<LockDirectorySnapshot, { kind: "empty" | "malformed" }>,
+  malformedLockGraceMs: number,
+  isPidAlive: (pid: number) => boolean,
+): Promise<"retry" | Extract<AcquireLockResult, { status: "duplicate" }>> {
+  if (Date.now() - snapshot.modifiedAtMs < malformedLockGraceMs) {
+    logger.warn("[InstanceLock] Lock is fresh but incomplete; refusing duplicate startup");
+    return { status: "duplicate" };
+  }
+
+  if (snapshot.kind === "empty") {
+    await removeDirectoryIfEmpty(lockDirectoryPath);
+    return "retry";
+  }
+
+  const reclaimPath = path.join(lockDirectoryPath, `.reclaim-invalid-${randomUUID()}.json`);
+  try {
+    await fs.rename(snapshot.entryPath, reclaimPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "retry";
+    throw error;
+  }
+
+  await sleep(WRITER_GRACE_MS);
+  const metadata = await readMetadataFile(reclaimPath);
+  if (metadata && isPidAlive(metadata.pid)) {
+    const ownerPath = path.join(lockDirectoryPath, `${metadata.ownerId}.json`);
+    await fs.rename(reclaimPath, ownerPath).catch(() => undefined);
+    return { status: "duplicate", ownerPid: metadata.pid };
+  }
+
+  await unlinkIgnoringMissing(reclaimPath);
+  await removeDirectoryIfEmpty(lockDirectoryPath);
+  logger.warn("[InstanceLock] Reclaimed an expired malformed lock");
+  return "retry";
+}
+
+async function inspectExistingDirectory(
+  lockDirectoryPath: string,
+  malformedLockGraceMs: number,
+  isPidAlive: (pid: number) => boolean,
+): Promise<"retry" | Extract<AcquireLockResult, { status: "duplicate" }>> {
+  const snapshot = await inspectLockDirectory(lockDirectoryPath);
+  if (snapshot.kind === "missing") return "retry";
+  if (snapshot.kind === "multiple") return { status: "duplicate" };
+  if (snapshot.kind === "owned") {
+    return reclaimOwnedDirectory(lockDirectoryPath, snapshot, isPidAlive);
+  }
+  return reclaimMalformedDirectory(lockDirectoryPath, snapshot, malformedLockGraceMs, isPidAlive);
+}
+
+export async function acquireInstanceLock(
+  options: InstanceLockOptions = {},
+): Promise<AcquireLockResult> {
+  const lockDirectoryPath = options.lockDirectoryPath ?? getInstanceLockFilePath();
+  const legacyLockFilePath =
+    options.legacyLockFilePath === undefined
+      ? defaultLegacyLockFilePath()
+      : options.legacyLockFilePath;
+  const isPidAlive = options.isPidAlive ?? defaultIsPidAlive;
+  const malformedLockGraceMs = options.malformedLockGraceMs ?? DEFAULT_MALFORMED_LOCK_GRACE_MS;
+
+  const legacyOwner = await checkFileLockOwner(legacyLockFilePath, isPidAlive, "Legacy");
+  if (legacyOwner) return { status: "duplicate", ...legacyOwner };
+  const previousCanonicalOwner = await checkPreviousCanonicalFile(lockDirectoryPath, isPidAlive);
+  if (previousCanonicalOwner) return { status: "duplicate", ...previousCanonicalOwner };
+
+  await fs.mkdir(path.dirname(lockDirectoryPath), { recursive: true });
+  const ownerId = randomUUID();
+  const metadata: InstanceLockMetadata = {
     pid: process.pid,
-    tokenHash: hashToken(token),
+    ownerId,
     startedAt: new Date().toISOString(),
     hostname: os.hostname(),
   };
-  const content = JSON.stringify(lock, null, 2);
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt += 1) {
     try {
-      // Exclusive create — only one process can win this call.
-      const handle = await fs.open(lockFilePath(), "wx");
+      await fs.mkdir(lockDirectoryPath, { mode: 0o700 });
+      let ownerFilePath: string;
       try {
-        await handle.writeFile(content, "utf-8");
-      } finally {
-        await handle.close();
+        ownerFilePath = await writeOwnerMetadata(lockDirectoryPath, metadata);
+      } catch (error) {
+        await removeDirectoryIfEmpty(lockDirectoryPath);
+        throw error;
       }
-      logger.debug(`[InstanceLock] Lock acquired (PID ${process.pid})`);
-      return "acquired";
+
+      let releasePromise: Promise<void> | null = null;
+      return {
+        status: "acquired",
+        ownerId,
+        release: () => {
+          releasePromise ??= releaseOwnerDirectory(lockDirectoryPath, ownerFilePath).then(
+            () => undefined,
+          );
+          return releasePromise;
+        },
+      };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
 
-    // Lock file exists — give the winner a moment to finish writing, then
-    // decide who owns it.
-    await sleep(150);
-    const existing = await readLock();
-
-    if (!existing) {
-      logger.warn("[InstanceLock] Lock file exists but is unreadable/empty — removing and retrying");
-      await removeLock();
-      continue;
-    }
-
-    // Stale lock from a dead process — clean it and retry acquisition
-    if (!isPidAlive(existing.pid)) {
-      logger.warn(`[InstanceLock] Removing stale lock from dead PID ${existing.pid}`);
-      await removeLock();
-      continue;
-    }
-
-    // Same PID as us — our own lock (restart within same process)
-    if (existing.pid === process.pid) {
-      return "acquired";
-    }
-
-    if (existing.tokenHash === hashToken(token)) {
-      logger.error(
-        `[InstanceLock] Duplicate instance detected: PID ${existing.pid} is already running with this bot token. Exiting.`,
-      );
-      return "duplicate";
-    }
-
-    // Different token — warn but let through (they share a Node process tree)
-    logger.warn(
-      `[InstanceLock] Another bot instance (PID ${existing.pid}) is running with a different token. Possible getUpdates conflict.`,
+    await sleep(WRITER_GRACE_MS);
+    const existing = await inspectExistingDirectory(
+      lockDirectoryPath,
+      malformedLockGraceMs,
+      isPidAlive,
     );
-    return "conflict";
+    if (existing !== "retry") return existing;
   }
 
-  logger.error("[InstanceLock] Could not acquire instance lock after 3 attempts");
-  return "duplicate";
-}
-
-/**
- * Remove the lock file. Call during shutdown.
- */
-export async function removeInstanceLock(): Promise<void> {
-  await removeLock();
-  logger.debug("[InstanceLock] Lock removed");
-}
-
-/**
- * Returns true if the error is a Telegram 409 Conflict
- * (duplicate getUpdates connection).
- */
-export function isTelegramConflictError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null) {
-    // grammY GrammyError / HttpError shape
-    const err = error as Record<string, unknown>;
-    if (err.error_code === 409) return true;
-    if (err.status === 409) return true;
-    if (typeof err.message === "string" && err.message.includes("409")) return true;
-    if (typeof err.description === "string" && err.description.includes("409")) return true;
-  }
-  return false;
+  return { status: "duplicate" };
 }
