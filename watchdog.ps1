@@ -16,7 +16,9 @@ $HUNG_CONSECUTIVE_LIMIT = 1      # сколько раз подряд лог д�
 $GRACE_SEC = 60                  # при старте ждём столько, чтобы VBS-стек успел подняться (P1C)
 $OC_PORT = 4098                  # порт OpenCode-сервера из start-stack.bat (P1C)
 
-$LOCK_FILE = Join-Path $BOT_DIR ".bot-instance.lock"
+$appHome = Join-Path ([Environment]::GetFolderPath("ApplicationData")) "opencode-telegram-bot"
+$LOCK_FILE = Join-Path $appHome "run\bot-instance.lock"
+$LEGACY_LOCK_FILE = Join-Path $BOT_DIR ".bot-instance.lock"
 $HEARTBEAT_FILE = Join-Path $BOT_DIR "logs\watchdog-heartbeat.log"
 $hungCount = 0
 
@@ -31,12 +33,29 @@ function Write-Log {
 }
 
 # === Проверка 1: жив ли процесс по .bot-instance.lock (точный PID) ===
-function Get-ExpectedBotPid {
-    if (-not (Test-Path $LOCK_FILE)) { return $null }
+function Get-LockPid {
+    param([string]$Candidate)
+    if (-not (Test-Path -LiteralPath $Candidate)) { return $null }
     try {
-        $lock = Get-Content $LOCK_FILE -Raw | ConvertFrom-Json
-        return [int]$lock.pid
-    } catch { return $null }
+        $item = Get-Item -LiteralPath $Candidate
+        if ($item.PSIsContainer) {
+            $ownerFiles = @(Get-ChildItem -LiteralPath $Candidate -File -Filter "*.json" |
+                Where-Object { $_.Name -notlike ".reclaim-*" })
+            if ($ownerFiles.Count -ne 1) { return $null }
+            return [int]((Get-Content -LiteralPath $ownerFiles[0].FullName -Raw | ConvertFrom-Json).pid)
+        }
+        return [int]((Get-Content -LiteralPath $Candidate -Raw | ConvertFrom-Json).pid)
+    } catch {
+        return $null
+    }
+}
+
+function Get-ExpectedBotPid {
+    foreach ($candidate in @($LOCK_FILE, $LEGACY_LOCK_FILE)) {
+        $lockPid = Get-LockPid -Candidate $candidate
+        if ($lockPid) { return $lockPid }
+    }
+    return $null
 }
 
 function Is-ProcessAlive {
