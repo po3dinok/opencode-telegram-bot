@@ -22,6 +22,7 @@ const mocked = vi.hoisted(() => ({
   getLogFilePathMock: vi.fn(),
   acquireInstanceLockMock: vi.fn(),
   releaseInstanceLockMock: vi.fn(),
+  isTelegramConflictErrorMock: vi.fn(),
   config: {
     opencode: {
       apiUrl: "http://localhost:4096",
@@ -101,7 +102,7 @@ vi.mock("../../src/utils/bot-instance-lock.js", () => ({
 }));
 
 vi.mock("../../src/utils/telegram-conflict-error.js", () => ({
-  isTelegramConflictError: () => false,
+  isTelegramConflictError: mocked.isTelegramConflictErrorMock,
 }));
 
 import { startBotApp } from "../../src/app/bootstrap/start-bot-app.js";
@@ -149,6 +150,7 @@ describe("app/start-bot-app", () => {
     mocked.getLogFilePathMock.mockReset();
     mocked.acquireInstanceLockMock.mockReset();
     mocked.releaseInstanceLockMock.mockReset();
+    mocked.isTelegramConflictErrorMock.mockReset();
 
     mocked.createBotMock.mockReturnValue(createBot());
     mocked.autoRestartStartMock.mockResolvedValue(false);
@@ -164,6 +166,7 @@ describe("app/start-bot-app", () => {
       release: mocked.releaseInstanceLockMock,
     });
     mocked.releaseInstanceLockMock.mockResolvedValue(undefined);
+    mocked.isTelegramConflictErrorMock.mockReturnValue(false);
   });
 
   it("registers ready refresh and performs startup health notification", async () => {
@@ -254,5 +257,36 @@ describe("app/start-bot-app", () => {
     resolvePolling();
     await startPromise;
     expect(mocked.releaseInstanceLockMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("exits after releasing the lock when Telegram rejects polling with a conflict", async () => {
+    const conflictError = new Error("409 Conflict");
+    const exitError = new Error("process exited");
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
+      throw exitError;
+    });
+    let resolveRelease: () => void = () => undefined;
+    mocked.isTelegramConflictErrorMock.mockReturnValue(true);
+    mocked.createBotMock.mockReturnValue({
+      ...createBot(),
+      start: vi.fn().mockRejectedValue(conflictError),
+    });
+    mocked.releaseInstanceLockMock.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveRelease = resolve;
+      }),
+    );
+
+    const startPromise = startBotApp();
+    await vi.waitFor(() => expect(mocked.isTelegramConflictErrorMock).toHaveBeenCalled());
+
+    expect(exitSpy).not.toHaveBeenCalled();
+
+    resolveRelease();
+    await expect(startPromise).rejects.toBe(exitError);
+    expect(exitSpy).toHaveBeenCalledWith(7);
+    expect(mocked.releaseInstanceLockMock).toHaveBeenCalledTimes(1);
+
+    exitSpy.mockRestore();
   });
 });

@@ -61,9 +61,9 @@ export const de: I18nDictionary = {
   "common.unknown_error": "unbekannter Fehler",
 
   "start.welcome":
-    "👋 Willkommen beim OpenCode Telegram Bot!\n\nNutze Befehle:\n/projects — Projekt auswählen\n/sessions — Sitzungsliste\n/new — neue Sitzung\n/commands — benutzerdefinierte Befehle\n/skills — Skill-Katalog\n/task — geplante Aufgabe\n/tasklist — geplante Aufgaben\n/status — Status\n/help — Hilfe\n\nNutze die unteren Buttons, um Agent, Modell und Variante zu wählen.",
+    "👋 Willkommen beim OpenCode Telegram Bot!\n\nNutze Befehle:\n/projects — Projekt auswählen\n/sessions — Sitzungsliste\n/new — neue Sitzung\n/commands — benutzerdefinierte Befehle\n/skills — Skill-Katalog\n/task — geplante Aufgabe\n/tasklist — geplante Aufgaben\n/status — Status\n/help — Hilfe\n\nNutze die unteren Buttons, um Agent, Modell und Denkaufwand zu wählen.",
   "help.keyboard_hint":
-    "💡 Nutze die unteren Buttons für Agent, Modell, Variante und Kontextaktionen.",
+    "💡 Nutze die unteren Buttons für Agent, Modell, Denkaufwand und Kontextaktionen.",
   "help.text":
     "📖 **Hilfe**\n\n/status - Serverstatus prüfen\n/sessions - Sitzungsliste\n/new - Neue Sitzung erstellen\n/help - Hilfe",
 
@@ -379,13 +379,13 @@ export const de: I18nDictionary = {
   "model.search.error": "Suche fehlgeschlagen",
 
   "variant.model_not_selected_callback": "Fehler: Modell ist nicht ausgewählt",
-  "variant.changed_callback": "Variante geändert: {name}",
-  "variant.changed_message": "✅ Variante geändert zu: {name}",
-  "variant.change_error_callback": "Variante konnte nicht geändert werden",
+  "variant.changed_callback": "Denkaufwand geändert: {name}",
+  "variant.changed_message": "✅ Denkaufwand geändert zu: {name}",
+  "variant.change_error_callback": "Denkaufwand konnte nicht geändert werden",
   "variant.select_model_first": "⚠️ Zuerst ein Modell auswählen",
-  "variant.menu.empty": "⚠️ Keine verfügbaren Varianten",
-  "variant.menu.current": "Aktuelle Variante: {name}\n\nVariante auswählen:",
-  "variant.menu.error": "🔴 Variantenliste konnte nicht geladen werden",
+  "variant.menu.empty": "⚠️ Keine verfügbaren Denkaufwände",
+  "variant.menu.current": "Aktueller Denkaufwand: {name}\n\nDenkaufwand auswählen:",
+  "variant.menu.error": "🔴 Denkaufwandliste konnte nicht geladen werden",
 
   "context.button.confirm": "✅ Ja, Kontext komprimieren",
   "context.no_active_session": "⚠️ Keine aktive Sitzung. Erstelle eine Sitzung mit /new",
@@ -448,8 +448,8 @@ export const de: I18nDictionary = {
   "keyboard.agent_mode": "{emoji} {name} Agent",
   "keyboard.context": "📊 {used} / {limit} ({percent}%)",
   "keyboard.context_empty": "📊 0",
-  "keyboard.variant": "💭 {name}",
-  "keyboard.variant_default": "💡 Standard",
+  "keyboard.variant": "💡 Denkaufwand: {name}",
+  "keyboard.variant_default": "💡 Denkaufwand: Standard",
   "keyboard.updated": "⌨️ Tastatur aktualisiert",
 
   "pinned.default_session_title": "neue Sitzung",

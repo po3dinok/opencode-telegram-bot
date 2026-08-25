@@ -58,9 +58,9 @@ export const ru: I18nDictionary = {
   "common.unknown_error": "неизвестная ошибка",
 
   "start.welcome":
-    "👋 Добро пожаловать в OpenCode Telegram Bot!\n\nИспользуйте команды:\n/projects — выбрать проект\n/sessions — список сессий\n/new — новая сессия\n/commands — пользовательские команды\n/skills — каталог скиллов\n/task — задача по расписанию\n/tasklist — список задач по расписанию\n/status — статус\n/help — справка\n\nАгент, модель и вариант выбираются кнопками внизу.",
+    "👋 Добро пожаловать в OpenCode Telegram Bot!\n\nИспользуйте команды:\n/projects — выбрать проект\n/sessions — список сессий\n/new — новая сессия\n/commands — пользовательские команды\n/skills — каталог скиллов\n/task — задача по расписанию\n/tasklist — список задач по расписанию\n/status — статус\n/help — справка\n\nАгент, модель и уровень усилия выбираются кнопками внизу.",
   "help.keyboard_hint":
-    "💡 Агент, модель, вариант и действия с контекстом доступны через нижние кнопки клавиатуры.",
+    "💡 Агент, модель, уровень усилия и действия с контекстом доступны через нижние кнопки клавиатуры.",
   "help.text":
     "📖 **Справка**\n\n/status - Проверить статус сервера\n/sessions - Список сессий\n/new - Создать новую сессию\n/help - Справка",
 
@@ -364,13 +364,13 @@ export const ru: I18nDictionary = {
   "model.search.error": "Ошибка поиска",
 
   "variant.model_not_selected_callback": "Ошибка: модель не выбрана",
-  "variant.changed_callback": "Вариант изменен: {name}",
-  "variant.changed_message": "✅ Вариант изменен на: {name}",
-  "variant.change_error_callback": "Ошибка при смене варианта",
+  "variant.changed_callback": "Усилие изменено: {name}",
+  "variant.changed_message": "✅ Уровень усилия изменён на: {name}",
+  "variant.change_error_callback": "Ошибка при смене усилия",
   "variant.select_model_first": "⚠️ Сначала выберите модель",
-  "variant.menu.empty": "⚠️ Нет доступных вариантов",
-  "variant.menu.current": "Текущий вариант: {name}\n\nВыберите вариант:",
-  "variant.menu.error": "🔴 Не удалось получить список вариантов",
+  "variant.menu.empty": "⚠️ Нет доступных уровней усилия",
+  "variant.menu.current": "Текущий уровень усилия: {name}\n\nВыберите уровень усилия:",
+  "variant.menu.error": "🔴 Не удалось получить список уровней усилия",
 
   "context.button.confirm": "✅ Да, сжать контекст",
   "context.no_active_session": "⚠️ Нет активной сессии. Создайте сессию командой /new",
@@ -432,8 +432,8 @@ export const ru: I18nDictionary = {
   "keyboard.agent_mode": "{emoji} {name} Agent",
   "keyboard.context": "📊 {used} / {limit} ({percent}%)",
   "keyboard.context_empty": "📊 0",
-  "keyboard.variant": "💭 {name}",
-  "keyboard.variant_default": "💡 Default",
+  "keyboard.variant": "💡 Усилие: {name}",
+  "keyboard.variant_default": "💡 Усилие: По умолчанию",
   "keyboard.updated": "⌨️ Клавиатура обновлена",
 
   "pinned.default_session_title": "новая сессия",

@@ -8,6 +8,13 @@ set "OC_PORT=4098"
 set "HTTP_PROXY=http://127.0.0.1:8888"
 set "HTTPS_PROXY=http://127.0.0.1:8888"
 set "NO_PROXY=127.0.0.1,localhost"
+:: Do not let unrelated global credentials configure this loopback server.
+:: The bot loads its project .env after launch and passes matching credentials
+:: when it starts a server itself.
+set "OPENCODE_SERVER_USERNAME="
+set "OPENCODE_SERVER_PASSWORD="
+set "OPENCODE_EXE=%APPDATA%\npm\node_modules\opencode-ai\bin\opencode.exe"
+if not exist "%OPENCODE_EXE%" set "OPENCODE_EXE=opencode"
 
 set "LOG=%~dp0start-opencode.log"
 set "APP_HOME=%APPDATA%\opencode-telegram-bot"
@@ -24,9 +31,9 @@ echo.
 
 :: === BOT INSTANCE GUARD (P1A) ===
 :: Do NOT start a second bot if a live instance is already running.
-:: After an OS reboot both the VBS Startup and the WatchdogSupervisor can
-:: invoke this script — the guard makes the second invocation a no-op and
-:: prevents the Telegram 409 Conflict (duplicate getUpdates) race.
+:: The Startup-folder launcher and manual invocations can both call this
+:: script — the guard makes the second invocation a no-op and prevents the
+:: Telegram 409 Conflict (duplicate getUpdates) race.
 :: NOTE: guard logic lives in bot-guard.ps1. The old inline PowerShell in
 :: `for /f in ('...')` broke cmd.exe parsing (nested parens/pipes).
 set "BOT_ALIVE_PID="
@@ -52,7 +59,7 @@ echo [2/4] Starting OpenCode server...
 :: NOTE: proxy vars are inherited from this script's environment (set above).
 :: Do NOT re-set them with "set VAR=%VAR% &&" inside cmd /c - the space before
 :: "&&" becomes part of the value and breaks the proxy URL in the server.
-start "OpenCode Server" /min cmd /c "opencode serve --port %OC_PORT% --hostname 127.0.0.1"
+start "OpenCode Server" /min cmd /c ""%OPENCODE_EXE%" serve --port %OC_PORT% --hostname 127.0.0.1"
 echo [%date% %time%] Server started >> "%LOG%"
 
 :: === WAIT FOR HEALTH (P2E: 60x2s = 120s window) ===

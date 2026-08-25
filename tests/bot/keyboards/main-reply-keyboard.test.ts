@@ -19,7 +19,7 @@ describe("bot/keyboards/main-reply-keyboard", () => {
     expect(getButtonText(keyboard.keyboard[0][0])).toBe("🛠️ Build Agent");
     expect(getButtonText(keyboard.keyboard[0][1])).toBe("📊 0");
     expect(getButtonText(keyboard.keyboard[1][0])).toBe("🧠 openrouter\nopenai/gpt-4o");
-    expect(getButtonText(keyboard.keyboard[1][1])).toBe("💡 Default");
+    expect(getButtonText(keyboard.keyboard[1][1])).toBe("💡 Reasoning effort: Default");
     expect(keyboard.resize_keyboard).toBe(true);
     expect(keyboard.is_persistent).toBe(true);
   });

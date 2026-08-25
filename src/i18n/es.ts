@@ -61,9 +61,9 @@ export const es: I18nDictionary = {
   "common.unknown_error": "error desconocido",
 
   "start.welcome":
-    "👋 ¡Bienvenido a OpenCode Telegram Bot!\n\nUsa los comandos:\n/projects — seleccionar proyecto\n/sessions — lista de sesiones\n/new — sesión nueva\n/commands — comandos personalizados\n/skills — catálogo de skills\n/task — tarea programada\n/tasklist — tareas programadas\n/status — estado\n/help — ayuda\n\nUsa los botones inferiores para elegir agente, modelo y variante.",
+    "👋 ¡Bienvenido a OpenCode Telegram Bot!\n\nUsa los comandos:\n/projects — seleccionar proyecto\n/sessions — lista de sesiones\n/new — sesión nueva\n/commands — comandos personalizados\n/skills — catálogo de skills\n/task — tarea programada\n/tasklist — tareas programadas\n/status — estado\n/help — ayuda\n\nUsa los botones inferiores para elegir agente, modelo y esfuerzo de razonamiento.",
   "help.keyboard_hint":
-    "💡 Usa los botones inferiores para agente, modelo, variante y acciones de contexto.",
+    "💡 Usa los botones inferiores para agente, modelo, esfuerzo de razonamiento y acciones de contexto.",
   "help.text":
     "📖 **Ayuda**\n\n/status - Ver estado del servidor\n/sessions - Lista de sesiones\n/new - Crear una sesión nueva\n/help - Ayuda",
 
@@ -376,13 +376,13 @@ export const es: I18nDictionary = {
   "model.search.error": "Búsqueda fallida",
 
   "variant.model_not_selected_callback": "Error: no hay un modelo seleccionado",
-  "variant.changed_callback": "Variante cambiada: {name}",
-  "variant.changed_message": "✅ Variante cambiada a: {name}",
-  "variant.change_error_callback": "No se pudo cambiar la variante",
+  "variant.changed_callback": "Esfuerzo de razonamiento cambiado: {name}",
+  "variant.changed_message": "✅ Esfuerzo de razonamiento cambiado a: {name}",
+  "variant.change_error_callback": "No se pudo cambiar el esfuerzo de razonamiento",
   "variant.select_model_first": "⚠️ Selecciona un modelo primero",
-  "variant.menu.empty": "⚠️ No hay variantes disponibles",
-  "variant.menu.current": "Variante actual: {name}\n\nSelecciona la variante:",
-  "variant.menu.error": "🔴 No se pudo obtener la lista de variantes",
+  "variant.menu.empty": "⚠️ No hay esfuerzos de razonamiento disponibles",
+  "variant.menu.current": "Esfuerzo de razonamiento actual: {name}\n\nSelecciona el esfuerzo de razonamiento:",
+  "variant.menu.error": "🔴 No se pudo obtener la lista de esfuerzos de razonamiento",
 
   "context.button.confirm": "✅ Sí, compactar contexto",
   "context.no_active_session": "⚠️ No hay una sesión activa. Crea una sesión con /new",
@@ -445,8 +445,8 @@ export const es: I18nDictionary = {
   "keyboard.agent_mode": "{emoji} {name} Agent",
   "keyboard.context": "📊 {used} / {limit} ({percent}%)",
   "keyboard.context_empty": "📊 0",
-  "keyboard.variant": "💭 {name}",
-  "keyboard.variant_default": "💡 Predeterminado",
+  "keyboard.variant": "💡 Esfuerzo de razonamiento: {name}",
+  "keyboard.variant_default": "💡 Esfuerzo de razonamiento: Predeterminado",
   "keyboard.updated": "⌨️ Teclado actualizado",
 
   "pinned.default_session_title": "sesión nueva",

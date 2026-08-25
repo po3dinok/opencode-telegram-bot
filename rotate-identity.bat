@@ -2,7 +2,7 @@
 chcp 65001 >nul
 title Rotate Identity - Tor NEWNYM + server restart
 
-set "OC_PORT=4097"
+set "OC_PORT=4098"
 set "LOG=C:\Users\Student\Desktop\opencode-telegram-bot\logs\rotate-identity.log"
 
 echo [%date% %time%] === ROTATE START === > "%LOG%"

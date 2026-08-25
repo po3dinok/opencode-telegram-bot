@@ -62,9 +62,9 @@ export const ar: I18nDictionary = {
   "common.unknown_error": "خطأ غير معروف",
 
   "start.welcome":
-    "👋 أهلًا بك في OpenCode Telegram Bot!\n\nالأوامر الأساسية:\n/projects — اختيار مشروع\n/sessions — عرض الجلسات\n/new — بدء جلسة جديدة\n/commands — الأوامر المخصصة\n/skills — قائمة المهارات\n/task — إنشاء مهمة مجدولة\n/tasklist — عرض المهام المجدولة\n/status — حالة الخادم والجلسة\n/help — المساعدة\n\nاستخدم الأزرار السفلية للتبديل بين الوكيل والنموذج وخيارات التشغيل.",
+    "👋 أهلًا بك في OpenCode Telegram Bot!\n\nالأوامر الأساسية:\n/projects — اختيار مشروع\n/sessions — عرض الجلسات\n/new — بدء جلسة جديدة\n/commands — الأوامر المخصصة\n/skills — قائمة المهارات\n/task — إنشاء مهمة مجدولة\n/tasklist — عرض المهام المجدولة\n/status — حالة الخادم والجلسة\n/help — المساعدة\n\nاستخدم الأزرار السفلية للتبديل بين الوكيل والنموذج وجهد الاستدلال.",
   "help.keyboard_hint":
-    "💡 استخدم الأزرار السفلية للتبديل بين الوكيل والنموذج وخيارات التشغيل وإدارة السياق.",
+    "💡 استخدم الأزرار السفلية للتبديل بين الوكيل والنموذج وجهد الاستدلال وإدارة السياق.",
   "help.text":
     "📖 **المساعدة**\n\n/status - عرض حالة الخادم والجلسة\n/sessions - عرض الجلسات\n/new - بدء جلسة جديدة\n/help - المساعدة",
 
@@ -319,13 +319,13 @@ export const ar: I18nDictionary = {
   "model.search.error": "تعذر البحث عن النماذج",
 
   "variant.model_not_selected_callback": "خطأ: لم يتم تحديد النموذج",
-  "variant.changed_callback": "تم تغيير الخيار إلى: {name}",
-  "variant.changed_message": "✅ تم تغيير الخيار إلى: {name}",
-  "variant.change_error_callback": "تعذر تغيير الخيار",
+  "variant.changed_callback": "تم تغيير جهد الاستدلال إلى: {name}",
+  "variant.changed_message": "✅ تم تغيير جهد الاستدلال إلى: {name}",
+  "variant.change_error_callback": "تعذر تغيير جهد الاستدلال",
   "variant.select_model_first": "⚠️ اختر نموذجًا أولًا",
-  "variant.menu.empty": "⚠️ لا توجد خيارات متاحة",
-  "variant.menu.current": "الخيار الحالي: {name}\n\nاختر خيارًا:",
-  "variant.menu.error": "🔴 تعذر تحميل قائمة الخيارات",
+  "variant.menu.empty": "⚠️ لا توجد مستويات لجهد الاستدلال",
+  "variant.menu.current": "جهد الاستدلال الحالي: {name}\n\nاختر جهد الاستدلال:",
+  "variant.menu.error": "🔴 تعذر تحميل قائمة جهد الاستدلال",
 
   "context.button.confirm": "✅ نعم، اضغط السياق",
   "context.no_active_session": "⚠️ لا توجد جلسة نشطة. أنشئ جلسة باستخدام /new",
@@ -387,8 +387,8 @@ export const ar: I18nDictionary = {
   "keyboard.agent_mode": "{emoji} الوكيل: {name}",
   "keyboard.context": "📊 {used} / {limit} ({percent}%)",
   "keyboard.context_empty": "📊 0",
-  "keyboard.variant": "💭 {name}",
-  "keyboard.variant_default": "💡 الإعداد الافتراضي",
+  "keyboard.variant": "💡 جهد الاستدلال: {name}",
+  "keyboard.variant_default": "💡 جهد الاستدلال: الافتراضي",
   "keyboard.updated": "⌨️ تم تحديث لوحة التحكم",
 
   "pinned.default_session_title": "جلسة جديدة",

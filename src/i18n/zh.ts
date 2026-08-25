@@ -54,8 +54,8 @@ export const zh: I18nDictionary = {
   "common.unknown_error": "未知错误",
 
   "start.welcome":
-    "👋 欢迎使用 OpenCode Telegram Bot！\n\n可用命令：\n/projects — 选择项目\n/sessions — 会话列表\n/new — 新建会话\n/commands — 自定义命令\n/skills — 技能目录\n/task — 定时任务\n/tasklist — 定时任务列表\n/status — 状态\n/help — 帮助\n\n请使用底部按钮选择 Agent、模型和变体。",
-  "help.keyboard_hint": "💡 Agent、模型、变体和上下文操作请使用底部键盘按钮。",
+    "👋 欢迎使用 OpenCode Telegram Bot！\n\n可用命令：\n/projects — 选择项目\n/sessions — 会话列表\n/new — 新建会话\n/commands — 自定义命令\n/skills — 技能目录\n/task — 定时任务\n/tasklist — 定时任务列表\n/status — 状态\n/help — 帮助\n\n请使用底部按钮选择 Agent、模型和推理强度。",
+  "help.keyboard_hint": "💡 Agent、模型、推理强度和上下文操作请使用底部键盘按钮。",
   "help.text":
     "📖 **帮助**\n\n/status - 查看服务器状态\n/sessions - 会话列表\n/new - 创建新会话\n/help - 帮助",
 
@@ -298,13 +298,13 @@ export const zh: I18nDictionary = {
   "model.search.error": "搜索失败",
 
   "variant.model_not_selected_callback": "错误：未选择模型",
-  "variant.changed_callback": "变体已更改：{name}",
-  "variant.changed_message": "✅ 变体已切换为：{name}",
-  "variant.change_error_callback": "切换变体失败",
+  "variant.changed_callback": "推理强度已更改：{name}",
+  "variant.changed_message": "✅ 推理强度已切换为：{name}",
+  "variant.change_error_callback": "切换推理强度失败",
   "variant.select_model_first": "⚠️ 请先选择一个模型",
-  "variant.menu.empty": "⚠️ 没有可用变体",
-  "variant.menu.current": "当前变体：{name}\n\n请选择变体：",
-  "variant.menu.error": "🔴 获取变体列表失败",
+  "variant.menu.empty": "⚠️ 没有可用推理强度",
+  "variant.menu.current": "当前推理强度：{name}\n\n请选择推理强度：",
+  "variant.menu.error": "🔴 获取推理强度列表失败",
 
   "context.button.confirm": "✅ 是的，压缩上下文",
   "context.no_active_session": "⚠️ 没有活动会话。使用 /new 创建会话",
@@ -364,8 +364,8 @@ export const zh: I18nDictionary = {
   "keyboard.agent_mode": "{emoji} {name} Agent",
   "keyboard.context": "📊 {used} / {limit} ({percent}%)",
   "keyboard.context_empty": "📊 0",
-  "keyboard.variant": "💭 {name}",
-  "keyboard.variant_default": "💡 默认",
+  "keyboard.variant": "💡 推理强度: {name}",
+  "keyboard.variant_default": "💡 推理强度: 默认",
   "keyboard.updated": "⌨️ 键盘已更新",
 
   "pinned.default_session_title": "新会话",

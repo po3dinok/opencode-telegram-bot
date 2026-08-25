@@ -63,7 +63,7 @@ export async function startBotApp(): Promise<void> {
 
   // ── Instance lock: prevent duplicate application instances ──
   // Atomic acquire closes the TOCTOU race (detect-then-write) between two
-  // simultaneous starts (VBS Startup + WatchdogSupervisor) that caused
+  // simultaneous starts from the Startup folder or manual launchers that caused
   // Telegram 409 Conflict after reboots.
   const instanceLock = await acquireInstanceLock();
   if (instanceLock.status === "duplicate") {
@@ -71,16 +71,21 @@ export async function startBotApp(): Promise<void> {
     return;
   }
 
+  let runtimeExitCode: number | undefined;
   try {
-    await runBotRuntime(version);
+    runtimeExitCode = await runBotRuntime(version);
   } finally {
     await instanceLock.release().catch((error) => {
       logger.warn("[App] Failed to release instance lock", error);
     });
   }
+
+  if (runtimeExitCode !== undefined) {
+    process.exit(runtimeExitCode);
+  }
 }
 
-async function runBotRuntime(version: string): Promise<void> {
+async function runBotRuntime(version: string): Promise<number | undefined> {
   await loadSettings();
   await reconcileStoredModelSelection();
   registerOpenCodeReadyRefreshHandler();
@@ -202,8 +207,7 @@ async function runBotRuntime(version: string): Promise<void> {
         "[App] Telegram 409 Conflict: another instance is already polling with this bot token. Exiting due to duplicate instance.",
         error,
       );
-      process.exitCode = EXIT_DUPLICATE;
-      return;
+      return EXIT_DUPLICATE;
     }
     throw error; // non-conflict or after cleanup → outer handler
   } finally {

@@ -5,6 +5,7 @@ import { opencodeClient } from "../../opencode/client.js";
 import { getCurrentModel, setCurrentModel } from "../stores/settings-store.js";
 import { logger } from "../../utils/logger.js";
 import type { VariantInfo } from "../types/variant.js";
+import { t } from "../../i18n/index.js";
 
 /**
  * Get available variants for a model from OpenCode API
@@ -94,11 +95,15 @@ export function setCurrentVariant(variantId: string): void {
 /**
  * Format variant for button display
  * @param variantId Variant ID (e.g., "default", "low", "high")
- * @returns Formatted string "💭 Default", "💭 Low", etc.
+ * @returns Formatted string with the localized reasoning-effort label
  */
 export function formatVariantForButton(variantId: string): string {
+  if (variantId === "default") {
+    return t("keyboard.variant_default");
+  }
+
   const capitalized = variantId.charAt(0).toUpperCase() + variantId.slice(1);
-  return `💡 ${capitalized}`;
+  return t("keyboard.variant", { name: capitalized });
 }
 
 /**

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { logger } from "../utils/logger.js";
+import { exportCodexSessions } from "./codex-session-export.js";
 
 // ── Targets ──────────────────────────────────────────────────────────
 
@@ -13,20 +14,24 @@ interface WatchTarget {
 const WATCH_TARGETS: WatchTarget[] = [
   { name: "kb", dir: "C:\\Users\\Student\\Knowledge-Base" },
   { name: "sessions", dir: "C:\\Users\\Student\\Knowledge-Base-Sessions" },
-  { name: "book-registry", dir: "C:\\Users\\Student\\Desktop\\Научная работа\\НИР\\реестр\\Реестр книг" },
+  {
+    name: "book-registry",
+    dir: "C:\\Users\\Student\\Desktop\\Научная работа\\НИР\\реестр\\Реестр книг",
+  },
 ];
 
 const DEBOUNCE_MS = 5_000;
 const EMBED_SCRIPT = "C:\\Users\\Student\\.opencode\\scripts\\qmd\\qmd-embed-qwen3.py";
-const SESSION_EXPORT_SCRIPT = "C:\\Users\\Student\\.agents\\skills\\session-export\\export_session.py";
+const OPENCODE_SESSION_EXPORT_SCRIPT =
+  "C:\\Users\\Student\\.agents\\skills\\session-export\\export_session.py";
 const SESSION_EXPORT_INTERVAL_MS = 15 * 60 * 1000; // раз в 15 минут (как в kb-watchdog.py)
 
 // LM Studio предпроверка (P4J): если embed-сервер недоступен, пропускаем embed
 // (keyword-индекс уже обновлён qmd update — keyword-fallback), не спамим ERROR.
-const EMBED_TIMEOUT_MS = 180_000;                       // был 600_000 — меньше ждём зависший скрипт
-const LM_STUDIO_HOST = "http://100.94.22.117:1234";     // из qmd-embed-qwen3.py (LMSTUDIO_URL)
+const EMBED_TIMEOUT_MS = 180_000; // был 600_000 — меньше ждём зависший скрипт
+const LM_STUDIO_HOST = "http://100.94.22.117:1234"; // из qmd-embed-qwen3.py (LMSTUDIO_URL)
 const LM_STUDIO_CHECK_TIMEOUT_MS = 3_000;
-const LM_STUDIO_WARN_INTERVAL_MS = 15 * 60 * 1000;      // не чаще раза в 15 мин логируем недоступность
+const LM_STUDIO_WARN_INTERVAL_MS = 15 * 60 * 1000; // не чаще раза в 15 мин логируем недоступность
 
 // Full paths — the bot process PATH does NOT include the npm dir or Python,
 // so bare "qmd"/"python" fail with spawn ENOENT (promoted tooling.qmd-update-winerror-file-not-found).
@@ -40,6 +45,7 @@ let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let sessionExportTimer: ReturnType<typeof setInterval> | null = null;
 const dirtyCollections = new Set<string>();
 let running = false;
+let sessionExportRunning = false;
 let lastLmStudioWarnAt = 0; // P4J: троттлинг лога недоступности LM Studio
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -76,9 +82,7 @@ function scheduleUpdate(collectionName: string): void {
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => {
     debounceTimer = null;
-    runUpdate().catch((err) =>
-      logger.error("[KB Watcher] Update cycle failed:", err),
-    );
+    runUpdate().catch((err) => logger.error("[KB Watcher] Update cycle failed:", err));
   }, DEBOUNCE_MS);
 }
 
@@ -99,17 +103,34 @@ async function isLmStudioAvailable(): Promise<boolean> {
   }
 }
 
-// Экспорт завершённых сессий opencode.db → Knowledge-Base-Sessions/
-// (перенесено из kb-watchdog.py — уникальная функция python-вотчера)
+// Export OpenCode and Codex sessions into the shared QMD sessions collection.
 async function runSessionExport(): Promise<void> {
+  if (sessionExportRunning) {
+    logger.debug("[KB Watcher] Session export already running, skipping overlap");
+    return;
+  }
+
+  sessionExportRunning = true;
   try {
-    logger.info("[KB Watcher]  session export...");
-    await execPromise(PYTHON_BIN, [SESSION_EXPORT_SCRIPT], {
-      cwd: path.dirname(SESSION_EXPORT_SCRIPT),
+    logger.info("[KB Watcher]  OpenCode session export...");
+    await execPromise(PYTHON_BIN, [OPENCODE_SESSION_EXPORT_SCRIPT], {
+      cwd: path.dirname(OPENCODE_SESSION_EXPORT_SCRIPT),
       timeout: 120_000,
     });
   } catch (err) {
-    logger.error("[KB Watcher]  session export FAILED:", err);
+    logger.error("[KB Watcher]  OpenCode session export FAILED:", err);
+  }
+
+  try {
+    logger.info("[KB Watcher]  Codex session export...");
+    const stats = await exportCodexSessions();
+    logger.info(
+      `[KB Watcher]  Codex session export OK (scanned=${stats.scanned}, written=${stats.written}, unchanged=${stats.unchanged}, skipped=${stats.skipped})`,
+    );
+  } catch (err) {
+    logger.error("[KB Watcher]  Codex session export FAILED:", err);
+  } finally {
+    sessionExportRunning = false;
   }
 }
 
@@ -122,9 +143,7 @@ async function runUpdate(): Promise<void> {
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
-      runUpdate().catch((err) =>
-        logger.error("[KB Watcher] Retry failed:", err),
-      );
+      runUpdate().catch((err) => logger.error("[KB Watcher] Retry failed:", err));
     }, DEBOUNCE_MS);
     return;
   }
@@ -151,9 +170,7 @@ async function runUpdate(): Promise<void> {
         cwd: target.dir,
         timeout: 120_000,
       });
-      logger.info(
-        `[KB Watcher]  qmd update -c ${name} OK (${Date.now() - before}ms)`,
-      );
+      logger.info(`[KB Watcher]  qmd update -c ${name} OK (${Date.now() - before}ms)`);
     }
 
     // 2) embed new segments (incremental by default)
@@ -163,7 +180,9 @@ async function runUpdate(): Promise<void> {
     if (!(await isLmStudioAvailable())) {
       const now = Date.now();
       if (now - lastLmStudioWarnAt > LM_STUDIO_WARN_INTERVAL_MS) {
-        logger.warn("[KB Watcher] LM Studio embed server unreachable — skipping embed (keyword index still updated; vector index will catch up)");
+        logger.warn(
+          "[KB Watcher] LM Studio embed server unreachable — skipping embed (keyword index still updated; vector index will catch up)",
+        );
         lastLmStudioWarnAt = now;
       } else {
         logger.debug("[KB Watcher] LM Studio embed server still unreachable — embed skipped");
@@ -175,9 +194,7 @@ async function runUpdate(): Promise<void> {
         cwd: path.dirname(EMBED_SCRIPT),
         timeout: EMBED_TIMEOUT_MS,
       });
-      logger.info(
-        `[KB Watcher]  embed OK (${Date.now() - before}ms)`,
-      );
+      logger.info(`[KB Watcher]  embed OK (${Date.now() - before}ms)`);
     }
   } catch (err) {
     logger.error("[KB Watcher] Update cycle error:", err);
@@ -229,7 +246,9 @@ export function startKbWatcher(): void {
       });
 
       watchers.push(watcher);
-      logger.info(`[KB Watcher] Watching (${watchers.length}/${Object.keys(WATCH_TARGETS).length}): ${target.dir}`);
+      logger.info(
+        `[KB Watcher] Watching (${watchers.length}/${Object.keys(WATCH_TARGETS).length}): ${target.dir}`,
+      );
     } catch (err) {
       logger.error(`[KB Watcher] Failed to watch ${target.dir}:`, err);
     }
@@ -240,8 +259,12 @@ export function startKbWatcher(): void {
     return;
   }
 
-  logger.info(
-    `[KB Watcher] Started: ${watchers.length} targets, debounce ${DEBOUNCE_MS}ms`,
+  logger.info(`[KB Watcher] Started: ${watchers.length} targets, debounce ${DEBOUNCE_MS}ms`);
+
+  // Export immediately so sessions created while the bot was stopped are not
+  // delayed until the first watched file change or periodic timer tick.
+  runSessionExport().catch((err) =>
+    logger.error("[KB Watcher] Initial session export failed:", err),
   );
 
   // Periodic session export — replaces kb-watchdog.py's 15-min timer

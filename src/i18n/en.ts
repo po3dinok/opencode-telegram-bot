@@ -58,9 +58,9 @@ export const en = {
   "common.unknown_error": "unknown error",
 
   "start.welcome":
-    "👋 Welcome to OpenCode Telegram Bot!\n\nUse commands:\n/projects — select project\n/sessions — session list\n/new — new session\n/commands — custom commands\n/skills — skills catalog\n/task — scheduled task\n/tasklist — scheduled tasks\n/status — status\n/help — help\n\nUse the bottom buttons to select the agent, model, and variant.",
+    "👋 Welcome to OpenCode Telegram Bot!\n\nUse commands:\n/projects — select project\n/sessions — session list\n/new — new session\n/commands — custom commands\n/skills — skills catalog\n/task — scheduled task\n/tasklist — scheduled tasks\n/status — status\n/help — help\n\nUse the bottom buttons to select the agent, model, and reasoning effort.",
   "help.keyboard_hint":
-    "💡 Use the bottom keyboard buttons for the agent, model, variant, and context actions.",
+    "💡 Use the bottom keyboard buttons for the agent, model, reasoning effort, and context actions.",
   "help.text":
     "📖 **Help**\n\n/status - Check server status\n/sessions - Session list\n/new - Create new session\n/help - Help",
 
@@ -361,13 +361,13 @@ export const en = {
   "model.search.error": "Search failed",
 
   "variant.model_not_selected_callback": "Error: model is not selected",
-  "variant.changed_callback": "Variant changed: {name}",
-  "variant.changed_message": "✅ Variant changed to: {name}",
-  "variant.change_error_callback": "Failed to change variant",
+  "variant.changed_callback": "Reasoning effort changed: {name}",
+  "variant.changed_message": "✅ Reasoning effort changed to: {name}",
+  "variant.change_error_callback": "Failed to change reasoning effort",
   "variant.select_model_first": "⚠️ Select a model first",
-  "variant.menu.empty": "⚠️ No available variants",
-  "variant.menu.current": "Current variant: {name}\n\nSelect variant:",
-  "variant.menu.error": "🔴 Failed to get variants list",
+  "variant.menu.empty": "⚠️ No available reasoning efforts",
+  "variant.menu.current": "Current reasoning effort: {name}\n\nSelect reasoning effort:",
+  "variant.menu.error": "🔴 Failed to get reasoning effort list",
 
   "context.button.confirm": "✅ Yes, compact context",
   "context.no_active_session": "⚠️ No active session. Create a session with /new",
@@ -430,8 +430,8 @@ export const en = {
   "keyboard.agent_mode": "{emoji} {name} Agent",
   "keyboard.context": "📊 {used} / {limit} ({percent}%)",
   "keyboard.context_empty": "📊 0",
-  "keyboard.variant": "💭 {name}",
-  "keyboard.variant_default": "💡 Default",
+  "keyboard.variant": "💡 Reasoning effort: {name}",
+  "keyboard.variant_default": "💡 Reasoning effort: Default",
   "keyboard.updated": "⌨️ Keyboard updated",
 
   "pinned.default_session_title": "new session",
