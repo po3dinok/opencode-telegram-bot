@@ -3,6 +3,17 @@ import { Event } from "@opencode-ai/sdk/v2";
 import { logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
 import { isExpectedOpencodeUnavailableError } from "../utils/opencode-error.js";
+import {
+  beginEventSubscriptionReadiness,
+  EventSubscriptionReadinessError,
+  normalizeEventSubscriptionDirectory,
+  rejectActiveEventSubscriptionReadiness,
+  rejectEventSubscriptionReadiness,
+  renewEventSubscriptionReadiness,
+  resolveEventSubscriptionReadiness,
+} from "./event-subscription-readiness.js";
+
+export { waitForEventSubscriptionReady } from "./event-subscription-readiness.js";
 
 type EventCallback = (event: Event) => void;
 type EventStreamSource = "global" | "legacy";
@@ -130,8 +141,7 @@ function isEventLike(value: unknown): value is Event {
 }
 
 function normalizeDirectoryForComparison(directory: string): string {
-  const normalized = directory.replace(/\\/g, "/").replace(/\/+$/, "");
-  return /^[a-z]:/i.test(normalized) ? normalized.toLowerCase() : normalized;
+  return normalizeEventSubscriptionDirectory(directory);
 }
 
 function isSameDirectory(left: string, right: string): boolean {
@@ -202,14 +212,16 @@ async function subscribeToLegacyEventStream(
 }
 
 export async function subscribeToEvents(directory: string, callback: EventCallback): Promise<void> {
-  if (isListening && activeDirectory === directory) {
+  const normalizedDirectory = normalizeDirectoryForComparison(directory);
+  if (isListening && activeDirectory === normalizedDirectory) {
     eventCallback = callback;
     logger.debug(`Event listener already running for ${directory}`);
     return;
   }
 
-  if (isListening && activeDirectory !== directory) {
+  if (isListening && activeDirectory !== normalizedDirectory) {
     logger.info(`Stopping event listener for ${activeDirectory}, starting for ${directory}`);
+    rejectActiveEventSubscriptionReadiness(new EventSubscriptionReadinessError("Event subscription readiness was replaced"));
     streamAbortController?.abort();
     streamAbortController = null;
     isListening = false;
@@ -219,17 +231,19 @@ export async function subscribeToEvents(directory: string, callback: EventCallba
   const controller = new AbortController();
   const generation = ++listenerGeneration;
 
-  activeDirectory = directory;
+  activeDirectory = normalizedDirectory;
   eventCallback = callback;
   isListening = true;
   streamAbortController = controller;
+  beginEventSubscriptionReadiness(normalizedDirectory, generation);
 
   try {
     let reconnectAttempt = 0;
     let useLegacyEventsOnce = false;
 
-    while (isListening && activeDirectory === directory && !controller.signal.aborted) {
+    while (isListening && activeDirectory === normalizedDirectory && !controller.signal.aborted) {
       let attemptAbort: ReturnType<typeof createAttemptAbortController> | null = null;
+      let acquiredStream = false;
       try {
         let subscription: EventStreamSubscription;
         attemptAbort = createAttemptAbortController(controller.signal);
@@ -241,7 +255,7 @@ export async function subscribeToEvents(directory: string, callback: EventCallba
             subscription = await subscribeToGlobalEventStream(attemptAbort.controller.signal);
             logger.debug(`Using global OpenCode event stream for ${directory}`);
           } catch (error) {
-            if (controller.signal.aborted || !isListening || activeDirectory !== directory) {
+            if (controller.signal.aborted || !isListening || activeDirectory !== normalizedDirectory) {
               throw error;
             }
 
@@ -260,10 +274,12 @@ export async function subscribeToEvents(directory: string, callback: EventCallba
         reconnectAttempt = 0;
         consecutiveTimeouts = 0;
         eventStream = subscription.stream;
+        acquiredStream = true;
+        resolveEventSubscriptionReadiness(normalizedDirectory, generation);
         let usefulEventCount = 0;
 
         try {
-          while (isListening && activeDirectory === directory && !controller.signal.aborted) {
+          while (isListening && activeDirectory === normalizedDirectory && !controller.signal.aborted) {
             const readResult = await readStreamWithIdleTimeout(
               eventStream,
               attemptAbort.controller.signal,
@@ -313,7 +329,7 @@ export async function subscribeToEvents(directory: string, callback: EventCallba
                   streamAbortController !== controller ||
                   controller.signal.aborted ||
                   !isListening ||
-                  activeDirectory !== directory ||
+                  activeDirectory !== normalizedDirectory ||
                   listenerGeneration !== generation
                 ) {
                   return;
@@ -333,10 +349,11 @@ export async function subscribeToEvents(directory: string, callback: EventCallba
 
         eventStream = null;
 
-        if (!isListening || activeDirectory !== directory || controller.signal.aborted) {
+        if (!isListening || activeDirectory !== normalizedDirectory || controller.signal.aborted) {
           break;
         }
 
+        renewEventSubscriptionReadiness(normalizedDirectory, generation);
         if (subscription.source === "global" && usefulEventCount === 0) {
           useLegacyEventsOnce = true;
           logger.warn(
@@ -360,7 +377,7 @@ export async function subscribeToEvents(directory: string, callback: EventCallba
         attemptAbort?.cleanup();
         eventStream = null;
 
-        if (controller.signal.aborted || !isListening || activeDirectory !== directory) {
+        if (controller.signal.aborted || !isListening || activeDirectory !== normalizedDirectory) {
           logger.info("Event listener aborted");
           return;
         }
@@ -370,6 +387,7 @@ export async function subscribeToEvents(directory: string, callback: EventCallba
           throw error;
         }
 
+        if (acquiredStream) renewEventSubscriptionReadiness(normalizedDirectory, generation);
         reconnectAttempt++;
         consecutiveTimeouts++;
         const reconnectDelay = getReconnectDelayMs(reconnectAttempt);
@@ -412,10 +430,15 @@ export async function subscribeToEvents(directory: string, callback: EventCallba
     isListening = false;
     activeDirectory = null;
     streamAbortController = null;
+    rejectEventSubscriptionReadiness(
+      normalizedDirectory,
+      generation,
+      error instanceof Error ? error : new EventSubscriptionReadinessError("Event subscription failed"),
+    );
     throw error;
   } finally {
     if (streamAbortController === controller) {
-      if (isListening && activeDirectory === directory && !controller.signal.aborted) {
+      if (isListening && activeDirectory === normalizedDirectory && !controller.signal.aborted) {
         logger.warn(`Event stream ended for ${directory}, listener marked as disconnected`);
       }
 
@@ -424,6 +447,11 @@ export async function subscribeToEvents(directory: string, callback: EventCallba
       eventCallback = null;
       isListening = false;
       activeDirectory = null;
+      rejectEventSubscriptionReadiness(
+        normalizedDirectory,
+        generation,
+        new EventSubscriptionReadinessError("Event subscription readiness was stopped"),
+      );
     }
   }
 }
@@ -436,6 +464,7 @@ export function stopEventListening(): void {
   eventCallback = null;
   eventStream = null;
   activeDirectory = null;
+  rejectActiveEventSubscriptionReadiness(new EventSubscriptionReadinessError("Event subscription readiness was stopped"));
   logger.info("Event listener stopped");
 }
 

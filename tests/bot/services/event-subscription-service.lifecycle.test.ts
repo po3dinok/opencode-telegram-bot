@@ -11,6 +11,7 @@ import { defined } from "../../helpers/defined.js";
 const mocked = vi.hoisted(() => ({
   subscribeToEvents: vi.fn(),
   stopEventListening: vi.fn(),
+  waitForEventSubscriptionReady: vi.fn(),
   reconcileBusyState: vi.fn(),
   reconciliationStreamer: {
     current: null as { hasActiveStream(sessionId: string): boolean } | null,
@@ -20,6 +21,7 @@ const mocked = vi.hoisted(() => ({
 vi.mock("../../../src/opencode/events.js", () => ({
   subscribeToEvents: mocked.subscribeToEvents,
   stopEventListening: mocked.stopEventListening,
+  waitForEventSubscriptionReady: mocked.waitForEventSubscriptionReady,
 }));
 
 /**
@@ -238,8 +240,10 @@ describe("bot/services/event-subscription-service lifecycle", () => {
 
     mocked.subscribeToEvents.mockReset();
     mocked.stopEventListening.mockReset();
+    mocked.waitForEventSubscriptionReady.mockReset();
     mocked.reconcileBusyState.mockReset();
     mocked.subscribeToEvents.mockResolvedValue(undefined);
+    mocked.waitForEventSubscriptionReady.mockResolvedValue(undefined);
     mocked.reconciliationStreamer.current = null;
 
     const [

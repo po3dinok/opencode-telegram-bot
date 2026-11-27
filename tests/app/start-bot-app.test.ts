@@ -26,6 +26,9 @@ const mocked = vi.hoisted(() => ({
   getLogFilePathMock: vi.fn(),
   flushLoggerMock: vi.fn(),
   restoreFollowedSessionOnPollingStartMock: vi.fn(),
+  acquireInstanceLockMock: vi.fn(),
+  releaseInstanceLockMock: vi.fn(),
+  isTelegramConflictErrorMock: vi.fn(),
   config: {
     opencode: {
       apiUrl: "http://localhost:4096",
@@ -103,6 +106,14 @@ vi.mock("../../src/utils/logger.js", () => ({
   },
 }));
 
+vi.mock("../../src/utils/bot-instance-lock.js", () => ({
+  acquireInstanceLock: mocked.acquireInstanceLockMock,
+}));
+
+vi.mock("../../src/utils/telegram-conflict-error.js", () => ({
+  isTelegramConflictError: mocked.isTelegramConflictErrorMock,
+}));
+
 import { startBotApp } from "../../src/app/bootstrap/start-bot-app.js";
 import { defined } from "../helpers/defined.js";
 
@@ -112,6 +123,7 @@ function createBot() {
       deleteWebhook: vi.fn().mockResolvedValue(undefined),
       getMe: vi.fn().mockResolvedValue({ username: "test_bot" }),
       getWebhookInfo: vi.fn().mockResolvedValue({ url: "" }),
+      sendMessage: vi.fn().mockResolvedValue({ message_id: 1 }),
     },
     start: vi.fn().mockImplementation(async ({ onStart }) => {
       onStart?.({ username: "test_bot" });
@@ -130,6 +142,7 @@ function createPendingBot() {
       deleteWebhook: vi.fn().mockResolvedValue(undefined),
       getMe: vi.fn().mockResolvedValue({ username: "test_bot" }),
       getWebhookInfo: vi.fn().mockResolvedValue({ url: "" }),
+      sendMessage: vi.fn().mockResolvedValue({ message_id: 1 }),
     },
     start: vi.fn().mockImplementation(async ({ onStart }) => {
       onStart?.({ username: "test_bot" });
@@ -199,6 +212,9 @@ describe("app/start-bot-app", () => {
     mocked.getLogFilePathMock.mockReset();
     mocked.flushLoggerMock.mockReset();
     mocked.restoreFollowedSessionOnPollingStartMock.mockReset();
+    mocked.acquireInstanceLockMock.mockReset();
+    mocked.releaseInstanceLockMock.mockReset();
+    mocked.isTelegramConflictErrorMock.mockReset();
 
     mocked.createBotMock.mockReturnValue(createBot());
     mocked.autoRestartStartMock.mockResolvedValue(false);
@@ -211,6 +227,12 @@ describe("app/start-bot-app", () => {
     mocked.initializeLoggerMock.mockResolvedValue(undefined);
     mocked.getLogFilePathMock.mockReturnValue(null);
     mocked.flushLoggerMock.mockResolvedValue(undefined);
+    mocked.acquireInstanceLockMock.mockResolvedValue({
+      status: "acquired",
+      release: mocked.releaseInstanceLockMock,
+    });
+    mocked.releaseInstanceLockMock.mockResolvedValue(undefined);
+    mocked.isTelegramConflictErrorMock.mockReturnValue(false);
 
     registeredProcessHandlers.clear();
     vi.spyOn(process, "on").mockImplementation(((
@@ -231,6 +253,27 @@ describe("app/start-bot-app", () => {
 
     expect(mocked.registerOpenCodeReadyRefreshHandlerMock).toHaveBeenCalledTimes(1);
     expect(mocked.notifyOpencodeReadyIfHealthyMock).toHaveBeenCalledWith("startup");
+  });
+
+  it("does not create the bot when another instance owns the lock", async () => {
+    mocked.acquireInstanceLockMock.mockResolvedValue({ status: "duplicate", ownerPid: 42 });
+    await startBotApp();
+    expect(processExitSpy).toHaveBeenCalledWith(7);
+    expect(mocked.createBotMock).not.toHaveBeenCalled();
+  });
+
+  it("releases the lock after Telegram rejects polling with a conflict", async () => {
+    const conflictError = new Error("409 Conflict");
+    mocked.isTelegramConflictErrorMock.mockReturnValue(true);
+    mocked.createBotMock.mockReturnValue({
+      ...createBot(),
+      start: vi.fn().mockRejectedValue(conflictError),
+    });
+
+    await expect(startBotApp()).rejects.toBe(conflictError);
+    expect(mocked.isTelegramConflictErrorMock).toHaveBeenCalledWith(conflictError);
+    expect(mocked.releaseInstanceLockMock).toHaveBeenCalledTimes(1);
+    expect(processExitSpy).toHaveBeenCalledWith(7);
   });
 
   it("runs startup health notification even when auto-restart handled startup", async () => {

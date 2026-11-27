@@ -20,6 +20,8 @@ import { getServiceStateFilePathFromEnv, isServiceChildProcess } from "../../run
 import { flushLogger, getLogFilePath, initializeLogger, logger } from "../../utils/logger.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { getTelegramRetryAfterMs } from "../../utils/telegram-rate-limit-retry.js";
+import { acquireInstanceLock } from "../../utils/bot-instance-lock.js";
+import { isTelegramConflictError } from "../../utils/telegram-conflict-error.js";
 
 const SHUTDOWN_TIMEOUT_MS = 5000;
 const SETTINGS_FLUSH_TIMEOUT_MS = 1000;
@@ -142,6 +144,21 @@ export async function startBotApp(): Promise<void> {
   }
   logger.info(`Allowed User ID: ${config.telegram.allowedUserId}`);
   logger.debug(`[Runtime] Application start mode: ${mode}`);
+
+  const instanceLock = await acquireInstanceLock();
+  if (instanceLock.status === "duplicate") {
+    process.exit(7);
+    return;
+  }
+
+  let instanceLockReleased = false;
+  const releaseInstanceLock = async (): Promise<void> => {
+    if (instanceLockReleased) return;
+    instanceLockReleased = true;
+    await instanceLock.release();
+  };
+
+  try {
 
   let serviceStateCleared = false;
 
@@ -302,10 +319,12 @@ export async function startBotApp(): Promise<void> {
       },
     });
   } catch (error) {
-    if (isFatalTelegramTokenError(error)) {
-      logger.error("[App] Telegram rejected the bot token; not retrying", error);
+    if (isTelegramConflictError(error)) {
+      logger.error("[App] Telegram polling failed: kind=conflict, status=409");
+      await releaseInstanceLock();
+      process.exit(7);
     } else {
-      logger.error("[App] Telegram startup failed; not retrying", error);
+      logger.error("[App] Telegram polling failed: kind=non_conflict");
     }
     throw error;
   } finally {
@@ -324,5 +343,12 @@ export async function startBotApp(): Promise<void> {
       logger.warn("[App] Failed to clear managed service state", error);
     });
     await flushSettings();
+    await releaseInstanceLock();
+  }
+  } catch (error) {
+    await releaseInstanceLock().catch((releaseError) => {
+      logger.warn("[App] Failed to release instance lock", releaseError);
+    });
+    throw error;
   }
 }

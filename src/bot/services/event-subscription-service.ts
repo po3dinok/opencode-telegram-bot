@@ -100,7 +100,7 @@ import {
   clearAllInteractionState,
   interactionManager,
 } from "../../app/managers/interaction-manager.js";
-import { stopEventListening, subscribeToEvents } from "../../opencode/events.js";
+import { stopEventListening, subscribeToEvents, waitForEventSubscriptionReady } from "../../opencode/events.js";
 
 const TELEGRAM_DOCUMENT_CAPTION_MAX_LENGTH = 1024;
 const SESSION_RETRY_PREFIX = "🔁";
@@ -529,7 +529,33 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     this.sessionCompletionTasks.clear();
     this.clearToolElapsedState(null, reason);
     assistantRunState.clearAll(reason);
+    this.disposeSummaryAggregatorListeners();
   };
+
+  private disposeSummaryAggregatorListeners(): void {
+    summaryAggregator.setOnCleared(() => undefined);
+    summaryAggregator.setOnPartial(() => undefined);
+    summaryAggregator.setOnComplete(() => undefined);
+    summaryAggregator.setOnExternalUserInput(() => undefined);
+    summaryAggregator.setOnRootToolUpdate(() => undefined);
+    summaryAggregator.setOnTool(() => undefined);
+    summaryAggregator.setOnSubagent(() => undefined);
+    summaryAggregator.setOnToolFile(() => undefined);
+    summaryAggregator.setOnQuestion(() => undefined);
+    summaryAggregator.setOnQuestionError(() => undefined);
+    summaryAggregator.setOnPermission(() => undefined);
+    summaryAggregator.setOnPermissionReplied(() => undefined);
+    summaryAggregator.setOnThinking(() => undefined);
+    summaryAggregator.setOnThinkingFinished(() => undefined);
+    summaryAggregator.setOnTokens(() => undefined);
+    summaryAggregator.setOnCost(() => undefined);
+    summaryAggregator.setOnSessionCompacted(() => undefined);
+    summaryAggregator.setOnSessionIdle(() => undefined);
+    summaryAggregator.setOnSessionError(() => undefined);
+    summaryAggregator.setOnSessionRetry(() => undefined);
+    summaryAggregator.setOnSessionDiff(() => undefined);
+    summaryAggregator.setOnFileChange(() => undefined);
+  }
 
   cleanup(reason: string): void {
     stopEventListening();
@@ -1380,6 +1406,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     }).catch((err) => {
       logger.error("Failed to subscribe to events:", err);
     });
+    await waitForEventSubscriptionReady(directory);
   };
 
   private getAssistantResponseStreamKey(sessionId: string, messageId: string): string {

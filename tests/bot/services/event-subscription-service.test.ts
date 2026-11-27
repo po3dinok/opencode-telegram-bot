@@ -11,11 +11,13 @@ import { defined } from "../../helpers/defined.js";
 const mocked = vi.hoisted(() => ({
   subscribeToEvents: vi.fn(),
   stopEventListening: vi.fn(),
+  waitForEventSubscriptionReady: vi.fn(),
 }));
 
 vi.mock("../../../src/opencode/events.js", () => ({
   subscribeToEvents: mocked.subscribeToEvents,
   stopEventListening: mocked.stopEventListening,
+  waitForEventSubscriptionReady: mocked.waitForEventSubscriptionReady,
 }));
 
 type FakeBotApi = {
@@ -401,7 +403,9 @@ describe("bot/services/event-subscription-service", () => {
 
     mocked.subscribeToEvents.mockReset();
     mocked.stopEventListening.mockReset();
+    mocked.waitForEventSubscriptionReady.mockReset();
     mocked.subscribeToEvents.mockResolvedValue(undefined);
+    mocked.waitForEventSubscriptionReady.mockResolvedValue(undefined);
 
     const settingsStore = await import("../../../src/app/stores/settings-store.js");
     settingsStore.__resetSettingsForTests();

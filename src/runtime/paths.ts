@@ -55,3 +55,8 @@ export function getRuntimePaths(): RuntimePaths {
     localCommandsDirPath: path.join(appHome, "local-commands"),
   };
 }
+
+/** Shared user-level polling lock for source and installed launch modes. */
+export function getInstanceLockFilePath(): string {
+  return path.join(getInstalledAppHome(), "run", "bot-instance.lock");
+}

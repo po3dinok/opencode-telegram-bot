@@ -208,8 +208,11 @@ export async function withTelegramRateLimitRetry<T>(
   let attempt = 0;
   while (true) {
     try {
-      return await operation();
+      const result = await operation();
+      resetProxyErrors();
+      return result;
     } catch (error) {
+      if (isUnsentTelegramNetworkError(error)) onProxyError();
       const retryAfterMs = getTelegramRetryAfterMs(error, fallbackDelayMs, attempt);
       if (
         retryAfterMs === null ||
@@ -229,3 +232,4 @@ export async function withTelegramRateLimitRetry<T>(
     }
   }
 }
+import { onProxyError, resetProxyErrors } from "../bot/proxy-recovery.js";
