@@ -275,3 +275,10 @@ Full docs: https://opencode.ai/docs/sdk
 5. After code changes, run quality checks: `npm run build`, `npm run lint`, `npm run typecheck`, and `npm test`.
 6. Update checkboxes in `PRODUCT.md` when relevant tasks are completed.
 7. Keep code clean, consistent, and maintainable.
+
+## Оркестрация и спецификация
+
+Многошаговая работа ведётся по глобальному правилу «Слон и золотая рыбка» (`C:/Users/vspoe/.config/opencode/AGENTS.md`): проектирование и спецификация отделены от реализации, исполнитель получает одну задачу с чистым контекстом и не наследует историю обсуждений.
+
+- Канонический носитель архитектуры: `ROADMAP.md`. Если его ещё нет — создать при первой содержательной задаче по шаблону `C:/Users/vspoe/Documents/Work/Tooling/templates/project-spec.md`; второй файл-спеку не заводить.
+- Задачи режутся так, чтобы каждая проверялась отдельно; приёмка — по файлам и доказательствам, а не по отчёту исполнителя.
